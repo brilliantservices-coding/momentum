@@ -205,3 +205,27 @@ def test_rerun_same_week_only_fetches_pending(env, monkeypatch):
     calls.clear()
     agent.run(store=store, log=LOG, fetch=fake)
     assert sorted(calls) == ["A", "B", "C"]
+
+
+def test_interest_coverage_and_negative_cash_years():
+    from mb.yahoo import metrics
+    inc = INCOME.copy()
+    inc.loc["Interest Expense"] = [100 * CR, 90 * CR, 80 * CR, 70 * CR]
+    neg = frame({"Operating Cash Flow": [-10, -5, -1, 40]})
+    m = metrics(INFO, inc, BALANCE, neg)
+    assert m["interest_coverage"] == pytest.approx(1.7) and m["cfo_negative_3y"] is True
+    m = metrics(INFO, INCOME, BALANCE, CASH)
+    assert m["interest_coverage"] is None and m["cfo_negative_3y"] is False
+
+
+def test_trendlyne_early_reject_columns():
+    from mb.fundamentals import parse
+    csv = ("NSE Code,Stock Name,Piotroski Score,Interest Coverage Ratio Annual,ASM/GSM,"
+           "Cash from Operating Activity Annual,Cash from Operating Activity Annual 1Yr Ago,"
+           "Cash from Operating Activity Annual 2Yr Ago\n"
+           "AAA,Aaa,2,1.4,ASM Stage 2,-5,-3,-1\nBBB,Bbb,7,9,,10,-3,4\n").encode()
+    out, rep = parse(csv, "t.csv")
+    assert out["AAA"]["piotroski"] == 2 and out["AAA"]["interest_coverage"] == 1.4
+    assert out["AAA"]["surveillance"] == "ASM Stage 2" and out["AAA"]["cfo_negative_3y"] is True
+    assert out["BBB"]["cfo_negative_3y"] is False and out["BBB"]["surveillance"] is None
+    assert {"piotroski", "interest_coverage", "surveillance", "cfo_negative_3y"} <= set(rep["recognised"])
