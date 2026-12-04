@@ -64,7 +64,7 @@ Agents 6-10 shipped **paused**; run each once from the portal, check its output,
 ### Scoring (strategy doc rules in code)
 
 - **Pass 1 screen** (`rules.pass1`): seven rules (growth, ROCE, cash conversion, balance sheet, promoter,
-  valuation, working capital) plus two gates (market cap ₹500-20,000 cr, ₹1 cr/day traded). A company passes
+  valuation, working capital) plus two gates (market cap ₹500 cr or more, no upper limit; ₹1 cr/day traded). A company passes
   with at least 4 known rules, 70% of known rules met, no failed gate and no open hard red flag.
 - **Red flags** (`rules.structured_flags`, `rules.FILING_RULES`): pledge, cash-less profits, auditor
   resignation, SEBI orders, defaults and so on. Hard flags block a company until you dismiss the alert.

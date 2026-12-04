@@ -23,7 +23,7 @@ from .. import inputs, yahoo
 from ..fundamentals import fresh_overlays
 from ..store import now_iso
 
-MCAP_MIN, MCAP_MAX = 400.0, 22000.0  # fetch statements a little either side of the ₹500-20,000 cr gate
+MCAP_MIN, MCAP_MAX = 400.0, float("inf")  # statements for everything a little under the ₹500 cr floor and up
 WORKERS = int(os.getenv("MB_YAHOO_WORKERS", "1"))
 PAUSE_S = float(os.getenv("MB_YAHOO_PAUSE", "1.0"))  # between requests; Yahoo cut off ~10 req/s after 10 minutes
 REFUSED_STOP = 15  # consecutive refusals (401 crumb / 429) before the run stops; the rest go first next run
@@ -31,7 +31,7 @@ REFUSED_WORDS = ("invalid crumb", "unauthorized", "too many requests", "429", "u
 BUDGET_MIN = float(os.getenv("MB_YAHOO_MAX_MINUTES", "150"))
 LIMIT = int(os.getenv("MB_YAHOO_LIMIT", "0"))  # 0 = whole universe; set for a quick test run
 SOURCE = "Yahoo Finance (weekly agent)"
-FAR_LOW, FAR_HIGH = 200.0, 40000.0
+FAR_LOW, FAR_HIGH = 200.0, float("inf")  # no upper market cap limit any more
 STATEMENT_MAX_AGE_DAYS = 28
 FRESH_HOURS = float(os.getenv("MB_YAHOO_FRESH_HOURS", "72"))
 RESULTS_WORDS = ("financial result", "quarterly result", "audited result", "unaudited result")

@@ -153,7 +153,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None) -> dic
 
     mcap, liq = g("mcap"), g("avg_traded_value_cr")
     gates = {
-        "mcap_range": None if mcap is None else bool(500 <= mcap <= 20000),
+        "mcap_range": None if mcap is None else bool(mcap >= 500),  # floor only: no upper limit
         "liquidity": None if liq is None else bool(liq >= 1),
     }
     gates_ok = all(v is not False for v in gates.values())
@@ -413,7 +413,7 @@ RULE_LABELS = {"growth": "Growth (3y sales CAGR 15%+, quarterly YoY 25%+, top qu
                "balance_sheet": "Balance sheet (net debt / EBITDA under 2, dilution under 10%)",
                "promoter": "Promoter (holding 40%+, pledge under 5%, not selling)",
                "valuation": "Valuation (P/E at most 1.5x growth)", "working_capital": "Working capital (debtor days not rising)"}
-GATE_LABELS = {"mcap_range": "Market cap ₹500-20,000 cr", "liquidity": "Liquidity ₹1 cr+/day traded"}
+GATE_LABELS = {"mcap_range": "Market cap ₹500 cr+", "liquidity": "Liquidity ₹1 cr+/day traded"}
 
 
 def pass1_reasons(c: dict) -> list[str]:
