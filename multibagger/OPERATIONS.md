@@ -151,6 +151,20 @@ it on the Data page. Duplicates are skipped. The Data page shows the latest fili
   assets, industry/sector revenue growth). When `yahoo.metrics()` gains fields, bump `STMT_FIELDS` in
   `mb/agents/fundamentals.py`: every in-range stock then gets one full fetch on the next run.
 
+### Early rejects (screener gates)
+
+Before any AI stage, `mb/rules.py` `early_rejects()` adds five gates next to market cap and liquidity. A stock
+that fails any of them fails Pass 1, so extraction, the analyst and the red team never spend on it, and the funnel
+shows the reason ("Rej" column, "fails ..." in Stopped because). Missing data never rejects.
+
+| Gate | Rejects when | Data |
+|---|---|---|
+| `pledge_20_or_less` | promoter pledge over 20% | Trendlyne pledge column |
+| `interest_coverage` | EBIT / interest under 2 (lenders exempt) | Yahoo (Interest Expense), or Trendlyne "Interest Coverage Ratio Annual" |
+| `cfo_positive_recently` | operating cash flow negative in each of the last 3 years (lenders exempt) | Yahoo cash flow, or Trendlyne "Cash from Operating Activity Annual" + "1Yr Ago" + "2Yr Ago" |
+| `piotroski` | Piotroski score 2 or lower | Trendlyne "Piotroski Score" |
+| `no_surveillance` | under exchange surveillance (ASM/GSM) | a Trendlyne/export column named like "ASM/GSM" or "Surveillance"; any value other than blank/No/0 counts |
+
 ### Company documents (annual reports, presentations, concall transcripts)
 
 The screener writes `docs/wanted.json` to the bucket: the top 50 qualified stocks, with the documents already

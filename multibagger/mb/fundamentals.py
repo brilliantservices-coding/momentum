@@ -39,6 +39,17 @@ ALIASES: dict[str, list[str]] = {
     "pledge": ["pledged percentage", "pledge", "pledged percent", "promoter pledge",
                "promoter holding pledge percentage qtr", "promoter pledge percentage qtr"],
     "pledge_prev": ["pledged percentage preceding quarter", "pledged percentage preceding year"],
+    # Early rejects (rules.pass1 gates): coverage, Piotroski, exchange surveillance, three years of operating cash flow.
+    "interest_coverage": ["interest coverage ratio annual", "interest coverage ratio", "interest coverage",
+                          "interest cover", "interest coverage ratio ttm"],
+    "piotroski": ["piotroski score", "piotroski f score", "piotroski", "piotroski score annual"],
+    "surveillance": ["surveillance", "asm gsm", "asm gsm stage", "asm", "gsm", "surveillance measure",
+                     "exchange surveillance", "nse surveillance", "asm stage", "gsm stage"],
+    "cfo_y0": ["cash from operating activity annual", "operating cash flow annual", "cash from operations annual"],
+    "cfo_y1": ["cash from operating activity annual 1yr ago", "cash from operating activity annual 1 yr ago",
+               "operating cash flow annual 1yr ago", "cash from operations annual 1yr ago"],
+    "cfo_y2": ["cash from operating activity annual 2yr ago", "cash from operating activity annual 2 yr ago",
+               "operating cash flow annual 2yr ago", "cash from operations annual 2yr ago"],
     "debtor_days": ["debtor days"],
     "debtor_days_3y_back": ["debtor days 3years back", "debtor days 3 years back"],
     "inventory_days": ["inventory days"],
@@ -85,10 +96,10 @@ def _num(v):
         return None
 
 
-TEXT_FIELDS = ("symbol", "name", "bse_code", "sector", "industry")
+TEXT_FIELDS = ("symbol", "name", "bse_code", "sector", "industry", "surveillance")
 DERIVED_INPUTS = {"revenue_annual", "receivables", "inventory_turnover", "pledge_change_qoq", "revenue_ttm",
                   "revenue_ttm_1y_ago", "op_profit_ttm", "op_profit_ttm_1y_ago", "total_assets",
-                  "total_assets_1y_ago", "industry_rev_growth_qtr"}
+                  "total_assets_1y_ago", "industry_rev_growth_qtr", "cfo_y0", "cfo_y1", "cfo_y2"}
 _KEY_HEADERS = {"nse code", "nse symbol", "symbol", "stock name", "name", "company name"}
 
 
@@ -129,6 +140,9 @@ def _derive(rec: dict) -> None:
         # Incremental return on new assets (TTM operating profit change / total-asset change, after an assumed
         # 25% tax); the asset change has a floor so a near-zero change doesn't explode the ratio.
         rec["incremental_roce"] = round(100 * 0.75 * (op - op1) / max(ta - ta1, 0.02 * ta), 2)
+    cfo = [rec.pop(k, None) for k in ("cfo_y0", "cfo_y1", "cfo_y2")]
+    if None not in cfo:
+        rec["cfo_negative_3y"] = all(v < 0 for v in cfo)
     chg = rec.pop("pledge_change_qoq", None)
     if rec.get("pledge_prev") is None and chg is not None and rec.get("pledge") is not None:
         rec["pledge_prev"] = max(0.0, rec["pledge"] - chg)
@@ -167,6 +181,7 @@ def parse(data: bytes, filename: str) -> tuple[dict[str, dict], dict]:
             rec["avg_traded_value_cr"] = rec["volume_1m_avg"] * rec["price"] / 1e7
         out[key] = rec
     derived = {k for rec in out.values() for k in ("debtor_days", "inventory_days", "pledge_prev", "avg_traded_value_cr",
+                                                    "cfo_negative_3y",
                                                     "revenue_growth_ttm", "qtr_margin_delta", "relative_growth_gap")
                if rec.get(k) is not None}
     found = (set(mapping) | derived) - DERIVED_INPUTS

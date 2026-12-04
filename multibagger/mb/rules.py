@@ -155,6 +155,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None) -> dic
     gates = {
         "mcap_range": None if mcap is None else bool(mcap >= 500),  # floor only: no upper limit
         "liquidity": None if liq is None else bool(liq >= 1),
+        **early_rejects(m),
     }
     gates_ok = all(v is not False for v in gates.values())
     known = [v for v in rules.values() if v is not None]
@@ -178,6 +179,39 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None) -> dic
             "quant_bis": qb["total"], "quant_bis_parts": qb["components"],
             "research_priority": round(priority, 1), "missing_critical_fields": missing,
             "missing_sector_data": critical_missing(pb["playbook"], m)}
+
+
+NOT_UNDER_SURVEILLANCE = {"", "no", "none", "nil", "na", "n a", "0", "false", "n", "-", "nan", "not in surveillance"}
+
+
+def under_surveillance(v) -> bool | None:
+    """Exchange surveillance (ASM/GSM, trade-to-trade) from a text or yes/no column; None when unknown."""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v > 0
+    txt = " ".join(str(v).lower().replace("/", " ").split())
+    return txt not in NOT_UNDER_SURVEILLANCE
+
+
+def early_rejects(m: dict) -> dict:
+    """Early rejects, applied as gates before any LLM stage: {check: True (ok) | False (rejected) | None (no data)}.
+    Unknown data never rejects. Lenders skip the interest-coverage and operating-cash-flow checks (interest is
+    their cost of goods, and loan growth is an operating cash outflow)."""
+    g = lambda k: _get(m, k)  # noqa: E731
+    fin = is_financial(m)
+    pledge, ic, pio = g("pledge"), g("interest_coverage"), g("piotroski")
+    cfo_neg = m.get("cfo_negative_3y")
+    surv = under_surveillance(m.get("surveillance"))
+    return {
+        "pledge_20_or_less": None if pledge is None else bool(pledge <= 20),
+        "interest_coverage": None if ic is None or fin else bool(ic >= 2),
+        "cfo_positive_recently": None if cfo_neg is None or fin else not bool(cfo_neg),
+        "piotroski": None if pio is None else bool(pio > 2),
+        "no_surveillance": None if surv is None else not surv,
+    }
 
 
 FINANCIAL_WORDS = ("bank", "financ", "nbfc", "insurance", "broker", "capital market", "asset management",
@@ -413,7 +447,13 @@ RULE_LABELS = {"growth": "Growth (3y sales CAGR 15%+, quarterly YoY 25%+, top qu
                "balance_sheet": "Balance sheet (net debt / EBITDA under 2, dilution under 10%)",
                "promoter": "Promoter (holding 40%+, pledge under 5%, not selling)",
                "valuation": "Valuation (P/E at most 1.5x growth)", "working_capital": "Working capital (debtor days not rising)"}
-GATE_LABELS = {"mcap_range": "Market cap ₹500 cr+", "liquidity": "Liquidity ₹1 cr+/day traded"}
+GATE_LABELS = {"mcap_range": "Market cap ₹500 cr+", "liquidity": "Liquidity ₹1 cr+/day traded",
+               "pledge_20_or_less": "Promoter pledge 20% or less",
+               "interest_coverage": "Interest coverage 2x+ (not for lenders)",
+               "cfo_positive_recently": "Operating cash flow positive in at least 1 of the last 3 years (not for lenders)",
+               "piotroski": "Piotroski score 3+",
+               "no_surveillance": "Not under exchange surveillance (ASM/GSM)"}
+EARLY_REJECTS = ("pledge_20_or_less", "interest_coverage", "cfo_positive_recently", "piotroski", "no_surveillance")
 
 
 def pass1_reasons(c: dict) -> list[str]:

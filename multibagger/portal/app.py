@@ -23,7 +23,7 @@ from mb.config import load_agents, settings
 from mb.announcements import parse as parse_announcements
 from mb.fundamentals import INBOX as FUND_INBOX, import_file
 from mb.agents.ingestion import rebuild_coverage
-from mb.rules import GATE_LABELS, RULE_LABELS, WEIGHTS, pass1_reasons
+from mb.rules import EARLY_REJECTS, GATE_LABELS, RULE_LABELS, WEIGHTS, pass1_reasons
 from mb.timefmt import age_days, ist
 from mb.store import get_store, now_iso
 
@@ -194,7 +194,7 @@ def _funnel():
     held = {h["id"] for h in store.list("holdings")}
     from mb.agents._context import analyst_bands
     bands = analyst_bands(store, scores=scores)
-    stage_names = ["Screened (fundamentals loaded)", "Market cap and liquidity gates", "Enough data (4+ rules known, or an inflection)",
+    stage_names = ["Screened (fundamentals loaded)", "Gates: market cap, liquidity, early rejects", "Enough data (4+ rules known, or an inflection)",
                    "Pass 1: Compounder or Inflection lane", "No open hard red flag: watchlist", "Full analysis by the AI analyst",
                    "Conviction 52+ (tier A, B or C after the v2 gates)", "Cleared the red team", "Proposed for purchase",
                    "Approved by you / held"]
@@ -229,7 +229,9 @@ def _funnel():
                        else "in the analyst's deep band, not analysed yet")
             why = [not_yet, f"score {s and s.get('score')} below 52",
                    "waiting for the red team", "no ticket yet (portfolio agent)", "ticket awaiting your decision"][reached - 5]
-        rows.append({**c, "reached": reached, "stage": stage_names[reached - 1], "why": why,
+        early = [gates.get(k) for k in EARLY_REJECTS]
+        early_ok = False if False in early else (True if True in early else None)
+        rows.append({**c, "reached": reached, "early_ok": early_ok, "stage": stage_names[reached - 1], "why": why,
                      "score": s and s.get("score"), "tier": s and s.get("tier"),
                      "band": (bands.get(sym) or {}).get("band")})
     counts = [sum(1 for r in rows if r["reached"] > i) for i in range(len(stage_names))]

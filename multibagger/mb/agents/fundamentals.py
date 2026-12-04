@@ -36,7 +36,7 @@ STATEMENT_MAX_AGE_DAYS = 28
 FRESH_HOURS = float(os.getenv("MB_YAHOO_FRESH_HOURS", "72"))
 RESULTS_WORDS = ("financial result", "quarterly result", "audited result", "unaudited result")
 # Bumped when yahoo.metrics() gains statement fields: in-range records without them get one full fetch.
-STMT_FIELDS = "2026-11-09"
+STMT_FIELDS = "2026-12-04"  # + interest_coverage, cfo_negative_3y
 
 
 def _days_ago(days: float) -> str:

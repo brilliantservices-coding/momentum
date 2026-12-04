@@ -30,6 +30,7 @@ ROWS = {
     "net_ppe": ["Net PPE"],
     "capex": ["Capital Expenditure", "Purchase Of PPE"],
     "depreciation": ["Depreciation And Amortization", "Depreciation Amortization Depletion", "Reconciled Depreciation"],
+    "interest": ["Interest Expense", "Interest Expense Non Operating"],
 }
 
 
@@ -75,6 +76,7 @@ def metrics(info: dict, income, balance, cashflow, quarterly=None) -> dict:
     ar, inv, sh, cwip = _row(balance, "receivables"), _row(balance, "inventory"), _row(balance, "shares"), _row(balance, "cwip")
     ppe, capex = _row(balance, "net_ppe"), _row(cashflow, "capex")
     dep = _row(cashflow, "depreciation") or _row(income, "depreciation")
+    interest = _row(income, "interest")
 
     def roce(i):
         e, a, c = _at(ebit, i), _at(ta, i), _at(cl, i)
@@ -102,6 +104,8 @@ def metrics(info: dict, income, balance, cashflow, quarterly=None) -> dict:
         "roce": roce(0),
         "roce_3y_avg": sum(roces) / len(roces) if len(roces) == 3 else None,
         "cfo_3y": _cr(_sum(ocf, 3)),
+        "cfo_negative_3y": cfo_negative_3y(ocf),
+        "interest_coverage": interest_coverage(_at(ebit, 0), _at(interest, 0)),
         "ebitda_3y": _cr(_sum(ebitda, 3)),
         "profit_3y": _cr(_sum(ni, 3)),
         "ebitda": _cr(_at(ebitda, 0)),
@@ -125,6 +129,21 @@ def metrics(info: dict, income, balance, cashflow, quarterly=None) -> dict:
     if quarterly is not None:
         rec.update(quarterly_changes(qrev, _row(quarterly, "ebitda"), rec.get("revenue_growth_1y")))
     return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rec.items()}
+
+
+def cfo_negative_3y(ocf: list):
+    """True when operating cash flow was negative in each of the last three years (None unless all three known)."""
+    last3 = ocf[:3]
+    if len(last3) < 3 or any(v is None for v in last3):
+        return None
+    return all(v < 0 for v in last3)
+
+
+def interest_coverage(ebit, interest):
+    """EBIT / interest expense for the latest year; None when there is no interest to cover."""
+    if ebit is None or interest is None or abs(interest) < 1:
+        return None
+    return ebit / abs(interest)
 
 
 def change_variables(rev: list, ebitda: list, ebit: list, ta: list, cl: list) -> dict:
