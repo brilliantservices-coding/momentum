@@ -44,7 +44,11 @@ ALIASES: dict[str, list[str]] = {
                           "interest cover", "interest coverage ratio ttm"],
     "piotroski": ["piotroski score", "piotroski f score", "piotroski", "piotroski score annual"],
     "surveillance": ["surveillance", "asm gsm", "asm gsm stage", "asm", "gsm", "surveillance measure",
-                     "exchange surveillance", "nse surveillance", "asm stage", "gsm stage"],
+                     "exchange surveillance", "nse surveillance", "asm stage"],
+    # Trendlyne gives surveillance as three stage numbers (-1 when not under surveillance).
+    "asm_lt_stage": ["asm long term stage", "asm long term"],
+    "asm_st_stage": ["asm short term stage", "asm short term"],
+    "gsm_stage": ["gsm stage"],
     "cfo_y0": ["cash from operating activity annual", "operating cash flow annual", "cash from operations annual"],
     "cfo_y1": ["cash from operating activity annual 1yr ago", "cash from operating activity annual 1 yr ago",
                "operating cash flow annual 1yr ago", "cash from operations annual 1yr ago"],
@@ -99,7 +103,8 @@ def _num(v):
 TEXT_FIELDS = ("symbol", "name", "bse_code", "sector", "industry", "surveillance")
 DERIVED_INPUTS = {"revenue_annual", "receivables", "inventory_turnover", "pledge_change_qoq", "revenue_ttm",
                   "revenue_ttm_1y_ago", "op_profit_ttm", "op_profit_ttm_1y_ago", "total_assets",
-                  "total_assets_1y_ago", "industry_rev_growth_qtr", "cfo_y0", "cfo_y1", "cfo_y2"}
+                  "total_assets_1y_ago", "industry_rev_growth_qtr", "cfo_y0", "cfo_y1", "cfo_y2",
+                  "asm_lt_stage", "asm_st_stage", "gsm_stage"}
 _KEY_HEADERS = {"nse code", "nse symbol", "symbol", "stock name", "name", "company name"}
 
 
@@ -143,6 +148,11 @@ def _derive(rec: dict) -> None:
     cfo = [rec.pop(k, None) for k in ("cfo_y0", "cfo_y1", "cfo_y2")]
     if None not in cfo:
         rec["cfo_negative_3y"] = all(v < 0 for v in cfo)
+    stages = [rec.pop(k, None) for k in ("asm_lt_stage", "asm_st_stage", "gsm_stage")]
+    if rec.get("surveillance") is None and any(v is not None for v in stages):
+        on = [f"{n} stage {v:g}" for n, v in zip(("ASM long term", "ASM short term", "GSM"), stages)
+              if v is not None and v >= 1]
+        rec["surveillance"] = ", ".join(on) or "No"
     chg = rec.pop("pledge_change_qoq", None)
     if rec.get("pledge_prev") is None and chg is not None and rec.get("pledge") is not None:
         rec["pledge_prev"] = max(0.0, rec["pledge"] - chg)
@@ -181,7 +191,7 @@ def parse(data: bytes, filename: str) -> tuple[dict[str, dict], dict]:
             rec["avg_traded_value_cr"] = rec["volume_1m_avg"] * rec["price"] / 1e7
         out[key] = rec
     derived = {k for rec in out.values() for k in ("debtor_days", "inventory_days", "pledge_prev", "avg_traded_value_cr",
-                                                    "cfo_negative_3y",
+                                                    "cfo_negative_3y", "surveillance",
                                                     "revenue_growth_ttm", "qtr_margin_delta", "relative_growth_gap")
                if rec.get(k) is not None}
     found = (set(mapping) | derived) - DERIVED_INPUTS
