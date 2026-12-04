@@ -229,3 +229,15 @@ def test_trendlyne_early_reject_columns():
     assert out["AAA"]["surveillance"] == "ASM Stage 2" and out["AAA"]["cfo_negative_3y"] is True
     assert out["BBB"]["cfo_negative_3y"] is False and out["BBB"]["surveillance"] is None
     assert {"piotroski", "interest_coverage", "surveillance", "cfo_negative_3y"} <= set(rep["recognised"])
+
+
+def test_trendlyne_asm_gsm_stage_columns():
+    from mb.fundamentals import parse
+    from mb.rules import pass1
+    csv = ("NSE Code,Stock Name,ASM Long term stage,ASM Short term stage,GSM stage\n"
+           "AAA,Aaa,-1,1,-1\nBBB,Bbb,-1,-1,-1\n").encode()
+    out, rep = parse(csv, "t.csv")
+    assert out["AAA"]["surveillance"] == "ASM short term stage 1" and out["BBB"]["surveillance"] == "No"
+    assert pass1(out["AAA"])["gates"]["no_surveillance"] is False
+    assert pass1(out["BBB"])["gates"]["no_surveillance"] is True
+    assert "surveillance" in rep["recognised"]
