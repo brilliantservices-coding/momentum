@@ -152,21 +152,19 @@ def test_refresh_plan_skips_and_light_refreshes(env, monkeypatch):
 
     def fake(sym, lo, hi, light=False):
         calls.append((sym, light))
-        if sym == "BIGCO":
-            return {"mcap": 90000.0, "out_of_range": True}
         if sym == "TINY":
             return {"mcap": 50.0, "out_of_range": True}
         if light:
             return {**info_fields({**INFO, "currentPrice": 600.0}), "light": True}
         return metrics(INFO, INCOME, BALANCE, CASH)
     first = fundamentals.run(store=store, log=LOG, fetch=fake)
-    assert first["planned"] == {"full": 4, "light": 0, "skip": 0, "fresh": 0} and first["with_statements"] == 2
+    assert first["planned"] == {"full": 4, "light": 0, "skip": 0, "fresh": 0} and first["with_statements"] == 3  # big caps too
     store.set("filings", "f1", {"symbol": "RESULTS", "category": "Outcome of Board Meeting",
                                 "subject": "Unaudited Financial Results for Q2", "ingested": "2099-01-01T00:00:00+00:00"})
     calls.clear()
     second = fundamentals.run(store=store, log=LOG, fetch=fake)
-    assert second["planned"] == {"full": 1, "light": 1, "skip": 2, "fresh": 0}
-    assert sorted(calls) == [("ALPHA", True), ("RESULTS", False)]
+    assert second["planned"] == {"full": 1, "light": 2, "skip": 1, "fresh": 0}
+    assert sorted(calls) == [("ALPHA", True), ("BIGCO", True), ("RESULTS", False)]
     a = store.get("fundamentals", "ALPHA")
     assert a["price"] == 600.0 and a["roce"] is not None  # light refresh kept the statement fields
 

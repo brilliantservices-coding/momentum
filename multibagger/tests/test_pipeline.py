@@ -6,7 +6,7 @@ import pytest
 CSV = b"""Name,NSE Code,Current Price,Market Capitalization,Price to Earning,Sales growth 3Years,Profit growth 3Years,Return on capital employed,Operating cash flow 3Years,EBITDA 3Years,Net profit 3Years,EBITDA,Debt,Cash Equivalents,Promoter holding,Change in promoter holding,Pledged percentage,Debtor days,Debtor days 3Years back,Volume 1month average
 Alpha Precision,ALPHA,500,3200,24,22,28,21,300,380,200,140,50,40,58,0.5,0,60,62,200000
 Beta Pledged,BETA,100,1500,15,18,20,17,120,150,90,60,30,10,45,0,32,40,40,500000
-Gamma Large,GAMMA,2000,90000,30,15,15,25,900,1000,700,400,0,100,60,0,0,30,30,900000
+Gamma Tiny,GAMMA,2000,300,30,15,15,25,900,1000,700,400,0,100,60,0,0,30,30,900000
 """
 
 

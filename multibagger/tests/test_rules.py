@@ -10,8 +10,9 @@ def test_good_company_passes():
     assert r["passed"] and r["met"] == 7 and r["known"] == 7
 
 
-def test_mcap_gate_rejects_large_cap():
-    assert not pass1({**GOOD, "mcap": 60000})["passed"]
+def test_mcap_gate_has_a_floor_but_no_ceiling():
+    assert pass1({**GOOD, "mcap": 60000})["passed"] and pass1({**GOOD, "mcap": 900000})["passed"]
+    assert not pass1({**GOOD, "mcap": 300})["passed"]
 
 
 def test_illiquid_rejected():
