@@ -591,6 +591,11 @@ def filings(request: Request, symbol: str = ""):
     store = get_store()
     where = [("symbol", "==", symbol.upper())] if symbol else []
     rows = store.list("filings", where=where, order_by="ingested", limit=200)
+    from mb.timefmt import filing_date
+    def when(r):
+        d = filing_date(r.get("date"))
+        return d.timestamp() if d else 0.0
+    rows.sort(key=when, reverse=True)  # newest filing first
     return render(request, "filings.html", rows=rows, symbol=symbol)
 
 
