@@ -69,7 +69,13 @@ Active themes: {themes}
 Company record:
 {record}
 
-Return {{"archetype": "...", "theme_id": "... or null", "primary_playbook": "...", "summary": "2-3 sentences",
+Write for an investor who has never heard of the company: start from what it does, not from the latest event.
+
+Return {{"archetype": "...", "theme_id": "... or null", "primary_playbook": "...",
+"company_primer": "2-3 plain sentences: what the company makes or does, for whom, its scale and market position",
+"multibagger_case": "1-2 sentences: the assessment of whether and why it could become a multibagger",
+"recent_history": "2-3 sentences: what has happened in the last 1-3 years (growth, margins, capex, orders, events)",
+"summary": "2-3 sentences: what the latest evidence says today and what to watch",
 "one_sentence_thesis": "why it can compound earnings for 5-10 years",
 "drivers": [{{"driver": "...", "proof_metric": "e.g. Q3 FY28 utilisation above 75%"}}] (exactly 3),
 "bis": {{"demand_share": n, "incremental_economics": n, "reinvestment_runway": n, "competitive_reinforcement": n,

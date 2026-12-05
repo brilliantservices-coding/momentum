@@ -70,3 +70,22 @@ h3.side{font-size:14px;margin:18px 0 8px;color:var(--muted)}
 .pipetable tr{border-bottom:1px solid var(--line);padding:8px 0}.pipetable td{border:0;padding:2px 12px}.pipetable td.num{display:none}
 .pipetable .row.nowrap{flex-wrap:wrap}}
 button.locked,button.locked:hover{opacity:.45;cursor:not-allowed;filter:none}
+/* hover/focus info icons (mb/glossary.py) */
+.info{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:4px;border-radius:50%;
+  border:1px solid var(--muted);color:var(--muted);font:600 10px/1 Georgia,serif;font-style:italic;cursor:help;position:relative;vertical-align:middle;text-transform:none;letter-spacing:0}
+.info:hover,.info:focus{color:var(--ink);border-color:var(--ink);outline:none}
+.info:hover::after,.info:focus::after{content:attr(data-tip);position:absolute;z-index:20;left:50%;top:calc(100% + 6px);transform:translateX(-50%);
+  width:max-content;max-width:min(320px,80vw);padding:8px 10px;border-radius:8px;background:var(--ink);color:var(--bg);
+  font:400 12.5px/1.45 system-ui,sans-serif;font-style:normal;white-space:normal;text-align:left;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.grid2{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:16px}
+.grid2 .card h3{margin-top:0}
+.grid2 .card ul{margin:0;padding-left:18px}
+.grid2 .card li{margin:4px 0}
+@media (max-width:700px){.grid2{grid-template-columns:1fr}}
+.primer p{margin:6px 0}
+.primer h3{margin:12px 0 2px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.sources td{vertical-align:top}
+.comment{border-top:1px solid var(--line);padding:10px 0}
+.comment:first-child{border-top:0}
+textarea{width:100%;min-height:80px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);box-sizing:border-box}
+button.link{background:none;border:0;padding:0 0 0 6px;color:var(--muted);text-decoration:underline;cursor:pointer;font:inherit;font-size:12px}

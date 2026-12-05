@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlparse
@@ -48,6 +50,21 @@ def stock_link(symbol, name=None):
 
 
 templates.env.globals["stock_link"] = stock_link
+
+
+def info(key: str, text: str | None = None):
+    """Hover/focus info icon explaining a term (see mb/glossary.py)."""
+    from markupsafe import Markup, escape
+
+    from mb.glossary import GLOSSARY
+    tip = text or GLOSSARY.get(key)
+    if not tip:
+        return ""
+    return Markup(f'<span class="info" tabindex="0" role="img" aria-label="{escape(tip)}" '
+                  f'data-tip="{escape(tip)}">i</span>')
+
+
+templates.env.globals["info"] = info
 OPEN_PATHS = {"/healthz", "/hooks/budget"}
 
 
@@ -73,6 +90,8 @@ def role_of(user: str) -> str | None:
     return None
 
 
+# The only actions open to read-only viewers: sharing their view on a stock, and removing their own comment.
+VIEWER_POSTS = re.compile(r"^/research/[^/]+/comment(/[^/]+/hide)?$")
 VIEWER_CAP_DEFAULT = int(os.getenv("MB_VIEWER_CAP", "40"))
 
 
@@ -121,7 +140,7 @@ async def guard(request: Request, call_next):
             if refused:
                 return HTMLResponse(refused, status_code=403)
         request.state.role = role
-        if role != "admin" and request.method not in ("GET", "HEAD", "OPTIONS"):
+        if role != "admin" and request.method not in ("GET", "HEAD", "OPTIONS") and not VIEWER_POSTS.match(path):
             # read-only viewers: every action is refused here, whatever page or script sent it
             text = NOT_ALLOWED if path.startswith(("/agents/", "/pipeline/", "/stock/")) else NOT_ALLOWED_CHANGE
             if request.headers.get("x-requested-with") == "fetch" or "json" in request.headers.get("accept", ""):
@@ -593,9 +612,68 @@ def research_company(request: Request, symbol: str):
         raise HTTPException(404, "No research on this company yet")
     facts = store.list("facts", where=[("symbol", "==", sym)], order_by="extracted", limit=100)
     history = store.list("memo_history", where=[("symbol", "==", sym)], order_by="written", limit=10)
+    comments = sorted((c for c in store.list("comments", where=[("symbol", "==", sym)]) if not c.get("hidden")),
+                      key=lambda c: c.get("at") or "", reverse=True)
+    fund = store.get("fundamentals", sym) or {}
     return render(request, "research_company.html", sym=sym, memo=memo or {}, score=score or {},
                   redteam=store.get("redteam", sym), facts=facts, history=history,
-                  fundamentals=store.get("fundamentals", sym) or {}, weights=WEIGHTS)
+                  fundamentals=fund, weights=WEIGHTS, sources=_sources(store, sym),
+                  cand=store.get("candidates", sym) or {}, comments=comments, me=current_user(request),
+                  msg=request.query_params.get("msg", ""))
+
+
+CONCALL_WORDS = ("transcript", "concall", "con call", "conference call", "earnings call")
+DOC_KINDS = [("annual-report", "Annual report"), ("results", "Results"), ("presentation", "Investor presentation"),
+             ("concall", "Concall transcript"), ("rating", "Credit rating")]
+
+
+def _sources(store, sym: str) -> dict:
+    """What the research rests on, and for anything missing whether it was never fetched or isn't available:
+    filings on file and read, company documents read / waiting / requested, and the PC task's last report."""
+    from mb.agents.extraction import _old, routine
+    filings = store.list("filings", where=[("symbol", "==", sym)])
+    read = [f for f in filings if f.get("extracted")]
+    skipped = [f for f in filings if not f.get("extracted") and (routine(f) or _old(f))]
+    concall_filings = [f for f in filings if any(w in (f.get("subject") or "").lower() for w in CONCALL_WORDS)]
+    docs = store.list("documents", where=[("symbol", "==", sym)])
+    waiting = [p.rsplit("/", 1)[-1] for p in get_blob().list(f"inbox/docs/{sym}/") if not p.endswith("/")]
+    wanted = (store.get("control", "docs_wanted") or {})
+    report = {}
+    try:
+        raw = get_blob().get("docs/fetch_report.json")
+        report = (json.loads(raw) if raw else {}) or {}
+    except Exception:
+        report = {}
+    rep = (report.get("stocks") or {}).get(sym) or {}
+    kinds = []
+    for kind, label in DOC_KINDS:
+        got = [d for d in docs if d.get("kind") == kind or (d.get("file") or "").rsplit("/", 1)[-1].startswith(kind)]
+        wait = [w for w in waiting if w.startswith(kind)]
+        missing = [m for m in rep.get("not_found") or [] if str(m.get("type") if isinstance(m, dict) else m).startswith(kind)]
+        if got:
+            state, detail = "read", ", ".join(sorted((d.get("file") or "").rsplit("/", 1)[-1] for d in got))
+        elif wait:
+            state, detail = "waiting", "downloaded, waiting for fact extraction: " + ", ".join(wait)
+        elif missing:
+            m = missing[0]
+            state, detail = "unavailable", "the PC task looked but found none" + (
+                f": {m.get('note')}" if isinstance(m, dict) and m.get("note") else "") + (
+                f" ({report.get('updated', '')[:10]})" if report.get("updated") else "")
+        elif kind == "concall" and concall_filings:
+            n = sum(1 for f in concall_filings if f.get("extracted"))
+            state, detail = ("read" if n else "filing"), (f"{len(concall_filings)} concall filing(s) on the exchange, "
+                                                         f"{n} read")
+        else:
+            state, detail = "not_fetched", ""
+        kinds.append({"kind": kind, "label": label, "state": state, "detail": detail})
+    from mb import requests
+    req = requests.for_symbol(store, sym).get("documents")
+    on_list = sym in (wanted.get("symbols") or [])
+    return {"filings": len(filings), "filings_read": len(read), "filings_skipped": len(skipped),
+            "filings_unread": len(filings) - len(read) - len(skipped),
+            "latest_filing": max((f.get("date") or f.get("ingested") or "" for f in filings), default=""),
+            "docs": kinds, "docs_read": len(docs), "on_list": on_list, "list_updated": wanted.get("updated"),
+            "request": req, "report_updated": report.get("updated"), "reported": bool(rep)}
 
 
 def _stock_stages(store, sym: str) -> dict:
@@ -647,8 +725,10 @@ def _stock_stages(store, sym: str) -> dict:
     stages.append(st("documents", "Company documents", "done" if docs_done else "waiting" if docs_waiting else "todo",
                      f"{len(docs_done)} read, {len(docs_waiting)} waiting in the bucket" +
                      ("" if docs_done or docs_waiting else (" · on the PC download list" if wanted else
-                                                           " · not on the PC download list (top 50 only)")),
+                                                           " · not on the PC download list (top 50 only): "
+                                                           "Fetch puts it first")),
                      can_run=False))
+    stages[-1]["request"] = reqs.get("documents")
     ext_state = "done" if (filings or docs_done) and not unextracted and not docs_waiting else (
         "partial" if facts else "todo")
     stages.append(st("extraction", "Fact extraction", ext_state,
@@ -747,6 +827,61 @@ def stock_run(request: Request, symbol: str, agent_id: str):
         return back(f"/stock/{sym}", f"{agent_id} is busy with another run: {sym} is queued and goes first "
                                      "in its next run (started automatically when the current one ends)")
     return back(f"/stock/{sym}", f"Started {agent_id} for {sym}. Refresh in a minute or two to see the result.")
+
+
+@app.post("/stock/{symbol}/documents")
+def stock_documents(request: Request, symbol: str):
+    """Asks the PC documents task to fetch this stock's annual report, presentation and concall transcript on its
+    next run: the stock goes to the top of docs/wanted.json (marked requested) right away."""
+    from mb import requests
+    from mb.agents.screener import publish_docs_wanted
+    sym = symbol.upper()
+    store = get_store()
+    user = current_user(request)
+    requests.add(store, "documents", sym, user)
+    store.set("audit", f"{now_iso()}-documents-{sym}", {"at": now_iso(), "user": user, "symbol": sym,
+                                                       "action": "request documents"})
+    publish_docs_wanted(store)
+    dest = request.headers.get("referer") or f"/stock/{sym}"
+    path = urlparse(dest).path if urlparse(dest).netloc in ("", request.url.netloc) else f"/stock/{sym}"
+    return back(path, f"Requested documents for {sym}: it is now first on the PC download list. The PC task "
+                      "fetches them on its next run; then run Fact extraction and the Company analyst for it.")
+
+
+COMMENT_MAX, COMMENTS_PER_DAY = 2000, 20
+
+
+@app.post("/research/{symbol}/comment")
+async def research_comment(request: Request, symbol: str):
+    """Any signed-in person, viewers included, can say what they think of the stock or the analysis."""
+    store = get_store()
+    sym = symbol.upper()
+    form = await request.form()
+    text = str(form.get("text") or "").strip()[:COMMENT_MAX]
+    user = current_user(request)
+    if not text:
+        return back(f"/research/{sym}#views", "Write something first")
+    today = now_iso()[:10]
+    mine = [c for c in store.list("comments", where=[("user", "==", user)]) if (c.get("at") or "")[:10] == today]
+    if len(mine) >= COMMENTS_PER_DAY:
+        return back(f"/research/{sym}#views", f"Daily limit of {COMMENTS_PER_DAY} comments reached")
+    stamp = now_iso()
+    cid = f"{sym}-{stamp}-{uuid.uuid4().hex[:6]}"
+    store.set("comments", cid, {"symbol": sym, "user": user, "text": text, "at": stamp,
+                                "role": getattr(request.state, "role", None) or "admin"})
+    return back(f"/research/{sym}#views", "Thanks, your view is saved")
+
+
+@app.post("/research/{symbol}/comment/{cid}/hide")
+def research_comment_hide(request: Request, symbol: str, cid: str):
+    """Owners can hide a comment; its author can remove their own."""
+    store = get_store()
+    c = store.get("comments", cid)
+    user = current_user(request)
+    if not c or not (can_act(request) or c.get("user") == user):
+        raise HTTPException(403, NOT_ALLOWED_CHANGE)
+    store.set("comments", cid, {"hidden": True, "hidden_by": user, "hidden_at": now_iso()}, merge=True)
+    return back(f"/research/{symbol.upper()}#views", "Comment removed")
 
 
 @app.get("/settings", response_class=HTMLResponse)
