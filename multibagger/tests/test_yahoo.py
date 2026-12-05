@@ -73,7 +73,7 @@ def test_fundamentals_agent(env):
     from fastapi.testclient import TestClient
     from portal.app import app
     page = TestClient(app).get("/").text
-    assert "automatic</span></h3>" in page and "Yahoo Finance (weekly agent)" in page
+    assert "Fundamentals</strong> updated" in page and "Yahoo Finance (weekly agent)" in page
 
 
 TL = b'''"Sl No","Stock","LTP","NSE Code","BSE Code","ISIN","LT Debt To Equity Ann ","Promoter holding pledge percentage % Qtr","ROCE Ann  3Y Avg %"

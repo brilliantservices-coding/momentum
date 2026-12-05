@@ -82,7 +82,7 @@ def test_portal_shows_bands(env, cli):
     c = TestClient(app)
     s = c.get("/settings").text
     assert "Which stocks the company analyst covers" in s and "<strong>1</strong> stocks get a full analysis" in s
-    assert "tail: screen only" in c.get("/candidates").text
+    assert "screen only" in c.get("/candidates").text
     assert "analyst band: Not analysed" in c.get("/stock/S03").text
     assert "below the analyst" in c.get("/funnel").text
     r = c.post("/settings", data={"provider": "subscription", "model": "claude-opus-5-5", "effort": "medium",

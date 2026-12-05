@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% block body %}
+<h1>Ideas</h1>
+<p class="sub">Indian companies that could compound earnings for years. Every listed company is screened each week, the best are read in depth by an AI analyst, and the strongest cases are challenged by a second, sceptical pass. This page shows where that has got to.{% if screen %} Last screen {{screen.date|ist('%d %b %Y')}}.{% endif %}</p>
+
+<div class="strip">{% for label, n in funnel_line %}<span><strong>{{ '{:,}'.format(n) }}</strong> {{label}}</span>{% if not loop.last %}<i>→</i>{% endif %}{% endfor %}
+<a href="/funnel">How each company fared →</a></div>
+
+<h2>Current ideas{{ info('tier') }}</h2>
+{% if ideas %}<div class="ideas">
+{% for r in ideas %}<a class="idea card" href="/research/{{r.id}}">
+<div class="ihead"><span class="tierbadge t{{r.tier}}">{{r.tier}}</span><div><strong>{{r.name or r.id}}</strong><br><span class="small">{{r.id}}{% if r.industry %} · {{r.industry}}{% endif %}{% if r.mcap %} · ₹{{ '{:,.0f}'.format(r.mcap) }} cr{% endif %}</span></div>
+<div class="iscore"><strong>{{r.score}}</strong><span class="small">score{% if r.previous is number and r.previous != r.score %} · was {{r.previous}}{% endif %}</span></div></div>
+{% if r.about %}<p class="small" style="margin:8px 0 0">{{r.about}}</p>{% endif %}
+{% if r.case %}<p style="margin:8px 0 0">{{r.case}}</p>{% endif %}
+{% if r.risk %}<p class="small" style="margin:8px 0 0"><span class="cross">Main risk:</span> {{r.risk}}</p>{% endif %}
+<p class="small tags">{% if r.held %}<span class="pill on">held</span>{% endif %}{% if r.lane %}<span class="pill">{{r.lane}} lane</span>{% endif %}
+<span class="pill {{'on' if r.evidence=='High' else 'off' if r.evidence=='Low' else ''}}">evidence {{r.evidence or '?'}}</span>
+{% if r.bis is not none %}<span class="pill">inflection {{r.bis}}/100</span>{% endif %}
+{% if r.redteam == 'waiting' %}<span class="pill soft">bear case pending</span>{% elif r.redteam %}<span class="pill">bear case done</span>{% endif %}</p>
+</a>{% endfor %}</div>
+<p class="small">Tier A and B are the strongest cases; C is worth following. Evidence shows how much of the case is backed by company filings and documents. Click a card for the full research.</p>
+{% else %}<div class="card empty">No stock has been analysed in depth yet.</div>{% endif %}
+
+<h2>What changed lately</h2>
+{% if changes %}<div class="card"><ul class="feed">{% for c in changes %}<li><span class="small">{{c.at|ist('%d %b')}}</span>
+{% if c.symbol %}<a href="/research/{{c.symbol}}"><strong>{{c.symbol}}</strong></a> {% endif %}<span class="{{'cross' if c.what=='flag' else ''}}">{{c.text}}</span></li>{% endfor %}</ul></div>
+{% else %}<div class="card empty">Nothing new in the last three weeks.</div>{% endif %}
+
+<h2>How it works</h2>
+<div class="grid2 how">
+<div class="card"><h3>1. Screen</h3><p class="small">Every week each NSE company is checked on growth, returns on capital, cash conversion, debt, promoter holding, valuation and working capital, against its own industry. Companies with pledged shares, weak interest cover, persistent cash burn or exchange surveillance are dropped early.{{ info('early_rejects') }}</p></div>
+<div class="card"><h3>2. Read</h3><p class="small">For the survivors, the AI reads exchange filings, annual reports, presentations and concall transcripts and extracts facts with their sources.{{ info('source_grade') }}</p></div>
+<div class="card"><h3>3. Judge</h3><p class="small">An AI analyst scores seven signal families and looks for a business at a turning point.{{ info('bis') }} Tier A and B names then face a red team that argues the bear case.{{ info('red_team') }}</p></div>
+<div class="card"><h3>4. Decide</h3><p class="small">Nothing is bought automatically. The owner reviews each proposal and places any order personally.</p></div>
+</div>
+{% endblock %}

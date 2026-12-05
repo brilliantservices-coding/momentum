@@ -36,7 +36,8 @@ def test_viewer_sees_pages_read_only(portal):
     _cands(pa.get_store(), 1)
     v = client(VIEWER)
     home = v.get("/")
-    assert home.status_code == 200 and "<h1>Stock funnel" in home.text and "view only" in home.text
+    assert home.status_code == 200 and "<h1>Ideas" in home.text and "view only" in home.text
+    assert ">Settings<" not in home.text and ">Costs<" not in home.text  # owner-only pages stay out of a viewer's menu
     over = v.get("/overview").text
     assert 'id="pipeline"' in over and "window.mbLock = " in over and pa.NOT_ALLOWED in over
     for path in ("/funnel", "/candidates", "/alerts", "/filings", "/research", "/approvals", "/data", "/costs",

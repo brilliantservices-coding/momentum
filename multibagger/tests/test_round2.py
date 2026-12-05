@@ -147,7 +147,7 @@ def test_stock_page_and_single_stock_runs(env, cli, monkeypatch):
     monkeypatch.setattr("mb.agents.analyst.run", lambda store, log: {"analysed": 0})
     runner.run("analyst", force=True)
     assert started[-1][1]["env"]["MB_SYMBOLS"] == "BETA"
-    assert "analysed" in c.get("/candidates").text
+    assert "tier " in c.get("/candidates").text or "triage" in c.get("/candidates").text
 
 
 def test_rescore_rescales_to_playbook_weights(env, cli):

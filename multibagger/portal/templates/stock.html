@@ -6,18 +6,18 @@
 {% if fund.mcap %} · ₹{{"{:,.0f}".format(fund.mcap)}} cr{% endif %}</p>
 {% if not qualified %}<div class="banner">Not health-qualified for AI research{% if cand %} (it isn't on the watchlist through either lane{% if cand.lanes and cand.lanes.compounder and not cand.lanes.inflection %}, or meets fewer rules than the Settings minimum{% endif %}){% endif %}. Scheduled AI runs skip it; you can still run a stage for it below.</div>{% endif %}
 
-<h2>Pipeline for this stock</h2>
-<div class="tablewrap"><table><tr><th>Stage</th><th>Status</th><th>What's on file / what's left</th><th>Last done</th><th></th></tr>
+<h2>{{ 'Pipeline for this stock' if can_act else 'How far it got' }}</h2>
+<div class="tablewrap"><table><tr><th>Stage</th><th>Status</th><th>What's on file / what's left</th><th>Last done</th>{% if can_act %}<th></th>{% endif %}</tr>
 {% for s in stages %}<tr><td>{{s.label}}{% if s.llm %} <span class="small">(AI)</span>{% endif %}</td>
 <td><span class="pill {{'on' if s.state=='done' else 'off' if s.state=='failed' else 'soft' if s.state in ('partial','waiting') else ''}}">{{ {'done':'done','todo':'to do','partial':'partly done','waiting':'waiting','failed':'stopped here','na':'not needed'}[s.state] }}</span></td>
 <td class="small">{{s.detail}}{% if s.request and s.request.status=='queued' %}<br><strong>Requested {{s.request.requested|ist}}: queued</strong>{% elif s.request %}<br>Last request {{s.request.finished|ist}}: {{s.request.result}}{% endif %}</td>
 <td class="small">{{s.when|ist if s.when else '–'}}</td>
-<td>{% if s.agent == 'documents' %}<form method="post" action="/stock/{{sym}}/documents"><button{% if s.state=='todo' %} class="primary"{% endif %} title="Put {{sym}} first on the PC task's download list (annual report, presentation, concall transcript)">Fetch</button></form>{% elif s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td></tr>{% endfor %}
+{% if can_act %}<td>{% if s.agent == 'documents' %}<form method="post" action="/stock/{{sym}}/documents"><button{% if s.state=='todo' %} class="primary"{% endif %} title="Put {{sym}} first on the PC task's download list (annual report, presentation, concall transcript)">Fetch</button></form>{% elif s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}
 </table></div>
-<p class="small">Running a stage here handles this stock only, even if its inputs haven't changed. If that agent is busy, the request waits and goes first in its next run. Usual order: Fundamentals → Screen → Fact extraction → Company analyst → Red team.</p>
+{% if can_act %}<p class="small">Running a stage here handles this stock only, even if its inputs haven't changed. If that agent is busy, the request waits and goes first in its next run. Usual order: Fundamentals → Screen → Fact extraction → Company analyst → Red team.</p>{% endif %}
 
 {% if cand %}<h2>Screen</h2>
-<div class="grid">
+<div class="grid wide">
 <div class="card"><h3>Compounder lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.compounder else 'off'}}">{{'pass' if cand.lanes.compounder else 'no'}}</span>{% endif %}</h3>
 <ul class="small">{% for k,v in (cand.rules or {}).items() %}<li>{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %} {{rule_labels.get(k,k)}}</li>{% endfor %}</ul>
 {% if cand.relative_passes %}<p class="small">Passed against its industry: {{cand.relative_passes|join(', ')}}</p>{% endif %}</div>

@@ -87,7 +87,7 @@ def info(key: str, text: str | None = None):
     from markupsafe import Markup, escape
 
     from mb.glossary import GLOSSARY
-    tip = text or GLOSSARY.get(key)
+    tip = text or GLOSSARY.get(key or "")
     if not tip:
         return ""
     return Markup(f'<span class="info" tabindex="0" role="img" aria-label="{escape(tip)}" data-tip="{escape(tip)}">'
@@ -326,10 +326,68 @@ def healthz():
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, msg: str = ""):
-    """Admins land on the overview; read-only viewers on the funnel."""
+    """Admins land on the overview; read-only viewers on the ideas page."""
     if not can_act(request):
-        return funnel(request)
+        return ideas(request)
     return overview(request, msg)
+
+
+TIER_ORDER = {"A": 0, "B": 1, "C": 2}
+
+
+def _ideas(store) -> dict:
+    """The short version of everything: the analysed ideas worth reading, what changed lately, and the funnel."""
+    scores = {s["id"]: s for s in store.list("scores")}
+    memos = {m["id"]: m for m in store.list("memos")}
+    cands = {c["id"]: c for c in store.list("candidates")}
+    held = {h["id"] for h in store.list("holdings")}
+    rows = []
+    for sym, sc in scores.items():
+        if sc.get("tier") not in TIER_ORDER or sc.get("depth") == "triage":
+            continue
+        m, c = memos.get(sym) or {}, cands.get(sym) or {}
+        rows.append({"id": sym, "name": sc.get("name") or c.get("name"), "tier": sc.get("tier"), "score": sc.get("score"),
+                     "previous": sc.get("previous_score"), "bis": sc.get("bis"),
+                     "evidence": sc.get("evidence_confidence"), "lane": c.get("lane"), "held": sym in held,
+                     "industry": c.get("industry"), "mcap": c.get("mcap"),
+                     "about": m.get("company_primer"), "case": m.get("multibagger_case") or m.get("one_sentence_thesis"),
+                     "risk": (m.get("key_risks") or [None])[0], "redteam": "waiting" if sc.get("redteam_needed") else
+                     ("done" if store.get("redteam", sym) else None), "written": m.get("written") or sc.get("analysed")})
+    rows.sort(key=lambda r: (TIER_ORDER[r["tier"]], -(r["score"] or 0)))
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat(timespec="seconds")
+    changes = []
+    for h in store.list("memo_history"):
+        if (h.get("written") or "") < cutoff:
+            continue
+        sc = h.get("score") or {}
+        changes.append({"at": h.get("written"), "symbol": h.get("symbol"), "what": "analysed",
+                        "text": f"scored {sc.get('score')} (tier {sc.get('tier')})"})
+    screens = sorted(store.list("screens"), key=lambda x: x.get("date") or "", reverse=True)
+    if screens:
+        sc = screens[0]
+        if sc.get("added"):
+            changes.append({"at": sc.get("date"), "what": "screen", "text": f"{len(sc['added'])} new on the watchlist: "
+                            + ", ".join(sc["added"][:8]) + ("…" if len(sc["added"]) > 8 else "")})
+        if sc.get("dropped"):
+            changes.append({"at": sc.get("date"), "what": "screen", "text": f"{len(sc['dropped'])} left the watchlist: "
+                            + ", ".join(sc["dropped"][:8]) + ("…" if len(sc["dropped"]) > 8 else "")})
+    for a in store.list("alerts", where=[("severity", "==", "hard")]):
+        if a.get("status") == "open" and (a.get("created") or "") >= cutoff:
+            changes.append({"at": a.get("created"), "symbol": a.get("symbol"), "what": "flag",
+                            "text": f"hard red flag: {a.get('detail') or a.get('rule')}"})
+    changes.sort(key=lambda x: x.get("at") or "", reverse=True)
+    n_universe = len(store.list("universe"))
+    funnel_line = [("NSE universe", n_universe), ("screened", len(cands)),
+                   ("on the watchlist", sum(1 for c in cands.values() if c.get("passed"))),
+                   ("analysed in depth", sum(1 for s in scores.values() if s.get("depth") != "triage")),
+                   ("ideas (tier A-C)", len(rows))]
+    return {"ideas": rows, "changes": changes[:12], "funnel_line": funnel_line,
+            "screen": screens[0] if screens else None}
+
+
+@app.get("/ideas", response_class=HTMLResponse)
+def ideas(request: Request):
+    return render(request, "ideas.html", nav="/ideas", **_ideas(get_store()))
 
 
 @app.get("/overview", response_class=HTMLResponse)
@@ -484,7 +542,8 @@ def funnel(request: Request, stage: int = 0, q: str = ""):
     if q:
         rows = [r for r in rows if q.upper() in r["id"] or q.lower() in (r.get("name") or "").lower()]
     store = get_store()
-    return render(request, "funnel.html", stages=stages, factors=factors, rows=rows[:500], total=len(rows),
+    shown = 500 if (stage or q) else 100  # the full list is long; a stage or a search narrows it
+    return render(request, "funnel.html", stages=stages, factors=factors, rows=rows[:shown], total=len(rows),
                   stage=stage, q=q, rule_labels=RULE_LABELS, gate_labels=GATE_LABELS, fresh=_freshness(),
                   screen=(store.list("screens", order_by="date", limit=1) or [None])[0])
 
