@@ -17,7 +17,7 @@
 {% if a.step %}<span class="pill {{a.step.status}}" title="{{a.step.why or ''}}">pipeline: {{a.step.status}}</span>{% elif a.current %}<span class="pill running">pipeline: now</span>{% endif %}</td>
 <td class="{{'rd' if a.ready.due else 'idle'}}">{% if a.ready.due %}Ready{% if a.ready.n %}: {{ '{:,}'.format(a.ready.n) }}{% endif %} · {% else %}Up to date · {% endif %}{{a.ready.why or ''}}</td>
 <td class="small nowrap">{% if st in ('running', 'starting') %}started {{a.last_started|ist('%d %b %H:%M')}}{% elif st %}{{(a.last_finished or a.last_started)|ist('%d %b %H:%M')}}{% else %}–{% endif %}</td>
-<td class="small nowrap"><span class="pill {{'on' if a.enabled else 'off'}}" title="{{'scheduled' if a.enabled else 'schedule paused'}}">{{a.cadence}}</span> <code>{{a.schedule}}</code></td>
+<td class="small nowrap"><span class="pill {{'on' if a.enabled else 'off'}}" title="{{'scheduled' if a.enabled else 'schedule paused'}} · cron {{a.schedule}} (IST)">{{a.cadence}}{{ '' if a.enabled else ' · paused' }}</span></td>
 <td><div class="row nowrap">
 <form method="post" action="/agents/{{a.id}}/run" data-inplace="1"><button class="ib primary" title="Run this stage now" {{'disabled' if st in ('running', 'starting')}}>Run</button></form>
 {% if chain %}<form method="post" action="/pipeline/run" data-inplace="1"><input type="hidden" name="start" value="{{a.id}}"><button class="ib" title="Run this stage, then the later stages that have work ready" {{'disabled' if pipe_run.status == 'running'}}>From here ↓</button></form>{% endif %}

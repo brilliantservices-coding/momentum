@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-<h1>Stock funnel</h1><p class="sub">Every company the agents considered, how far it got, which factors went for and against it, and why it stopped.
+<h1>Stock funnel</h1><p class="sub">Every company considered, how far it got and why it stopped. Click a stage to list its companies.
 {% if screen %}Last screen {{screen.date|ist}}.{% endif %}</p>
 {% include "_freshness.html" %}
 <h2>Funnel</h2>
@@ -8,12 +8,12 @@
 <span class="flabel">{{s.name}}</span><span class="fbar"><i style="width:{{ [100*s.n/top, 0.5 if s.n else 0]|max }}%"></i></span><span class="num">{{ '{:,}'.format(s.n) }}</span></a>{% endfor %}
 {% if stages[1].n == 0 %}<p class="small" style="margin-bottom:0">Nothing has been screened yet because no fundamentals are loaded. Run the Fundamentals agent (or <a href="/data">upload an export</a>), then the Screener agent.</p>{% endif %}
 </div>
-<h2>Factors across screened companies</h2>
+<details class="fold"><summary><h2 style="display:inline">Factors across screened companies</h2> <span class="small">how many passed each rule</span></summary>
 {% if stages[1].n %}<div class="tablewrap"><table><tr><th>Factor</th><th>Favourable</th><th>Unfavourable</th><th>No data</th><th></th></tr>
 {% for f in factors %}{% set tot=(f.pass+f.fail+f.unknown) or 1 %}<tr><td>{{f.label}}</td><td class="num"><span class="tick">{{f.pass}}</span></td><td class="num"><span class="cross">{{f.fail}}</span></td><td class="num"><span class="unk">{{f.unknown}}</span></td>
 <td style="min-width:140px"><div class="split"><i class="g" style="width:{{100*f.pass/tot}}%"></i><i class="r" style="width:{{100*f.fail/tot}}%"></i></div></td></tr>{% endfor %}</table></div>
-<p class="small">"No data" means the export lacks the column; add it to your Screener.in screen (the Data page lists the columns).</p>
-{% else %}<div class="card empty">Factor results appear after the first screen.</div>{% endif %}
+<p class="small">"No data" means neither Yahoo nor the Trendlyne export has that number for the company.</p>
+{% else %}<div class="card empty">Factor results appear after the first screen.</div>{% endif %}</details>
 <h2>Companies{% if stage %}: stopped at "{{stages[stage].name}}"{% endif %}</h2>
 <form class="row" method="get" action="/funnel" style="margin-bottom:10px">{% if stage %}<input type="hidden" name="stage" value="{{stage}}">{% endif %}
 <input type="text" name="q" value="{{q}}" placeholder="Search symbol or name"> <button>Search</button>{% if stage or q %} <a class="btn" href="/funnel">Show all</a>{% endif %}</form>

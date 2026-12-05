@@ -36,7 +36,7 @@ def test_funnel_page(env):
     store, blob = env
     c = TestClient(app)
     page = c.get("/funnel").text
-    assert "no fundamentals are loaded" in page and "Not loaded yet" in page
+    assert "no fundamentals are loaded" in page and "not loaded" in page
     import_file(store, blob, CSV, "screen.csv")
     forensic.run(store=store, log=LOG)
     screener.run(store=store, log=LOG)
