@@ -2,6 +2,7 @@
 <h1>Confirm override orders</h1>
 <p class="sub">These go to Zerodha as delivery (CNC) limit orders tagged "{{book_name}}". In market hours they are regular orders; outside them they are after-market orders for the next session.</p>
 {% if r.regime != 'green' %}<div class="banner bad">The regime is {{ regime_pill(r.regime) }}. {% if r.regime=='red' %}The strategy makes no new buys in Red, because momentum stocks fall hardest then.{% else %}The strategy normally buys only the top {{r.top_n}}, at half size, in Amber.{% endif %} Buys here override that rule.</div>{% endif %}
+{% if fund %}<div class="banner">The buys cost more than the {{book_name}} book's plain cash, so a sale of {{fund.qty}} {{fund.symbol}} (parked cash) has been added to pay for them. Remove it by going back if you are paying from other money.</div>{% endif %}
 {% if errors %}<div class="banner bad">Left out: {{ errors|join('; ') }}</div>{% endif %}
 <form method="post" action="/orders/place">
 <div class="tablewrap"><table><thead><tr><th>Side</th><th>Stock</th><th>Qty</th><th>Limit ₹</th><th>Value</th><th>Stop for the book</th></tr></thead><tbody>

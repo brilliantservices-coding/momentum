@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from mom import control, kite, orders as morders, reconcile as mrecon, stockview
+from mom import control, kite, orders as morders, reconcile as mrecon, stockview, stops as mstops
 from mom.book import get_book, get_cfg, sign_off
 from mom.config import BOOK, DEFAULTS, REGIME_EXPOSURE, settings
 from mom.store import get_store, now_iso
@@ -89,7 +89,8 @@ def render(request: Request, name: str, **ctx):
 
 
 def back(path: str, msg: str = ""):
-    return RedirectResponse(f"{path}{'?msg=' + quote(msg) if msg else ''}", status_code=303)
+    path, _, frag = path.partition("#")
+    return RedirectResponse(f"{path}{'?msg=' + quote(msg) if msg else ''}{'#' + frag if frag else ''}", status_code=303)
 
 
 def _latest_week(store):
@@ -288,7 +289,12 @@ def zerodha_check(request: Request):
         res = kite.call("/check")
     except kite.RelayError as exc:
         return back("/zerodha", f"Check failed: {exc}")
-    store.set("mom_kite", "last", {**(store.get("mom_kite", "last") or {}), "check": res, "check_at": now_iso()})
+    upd = {"check": res, "check_at": now_iso()}
+    try:
+        upd["gtt"] = kite.call("/gtt-list").get("triggers", [])
+    except kite.RelayError:
+        pass  # the stops section then says the GTTs could not be read
+    store.set("mom_kite", "last", {**(store.get("mom_kite", "last") or {}), **upd})
     return back("/zerodha", "Connection check passed.")
 
 
@@ -323,6 +329,13 @@ def _recon(store):
     return data, last
 
 
+def _stops(store):
+    last = store.get("mom_kite", "last") or {}
+    _, rows, _ = _book_view(store)
+    return mstops.build(get_book(store), {r["symbol"]: r["last"] for r in rows},
+                        (last.get("check") or {}).get("holdings") or [], last.get("gtt"))
+
+
 @app.get("/reconcile", response_class=HTMLResponse)
 def reconcile_page(request: Request):
     store = get_store()
@@ -334,7 +347,7 @@ def reconcile_page(request: Request):
         except kite.RelayError:
             st = None
     return render(request, "reconcile.html", r=data, checked_at=last.get("check_at"), status=st,
-                  configured=kite.configured(), cfg=get_cfg(store),
+                  configured=kite.configured(), cfg=get_cfg(store), stops=_stops(store),
                   orders=store.list("mom_orders", order_by="at", limit=30))
 
 
@@ -345,7 +358,12 @@ def reconcile_refresh(request: Request):
         res = kite.call("/check")
     except kite.RelayError as exc:
         return back("/reconcile", f"Could not read Zerodha: {exc}")
-    store.set("mom_kite", "last", {**(store.get("mom_kite", "last") or {}), "check": res, "check_at": now_iso()})
+    upd = {"check": res, "check_at": now_iso()}
+    try:
+        upd["gtt"] = kite.call("/gtt-list").get("triggers", [])
+    except kite.RelayError:
+        pass  # the stops section then says the GTTs could not be read
+    store.set("mom_kite", "last", {**(store.get("mom_kite", "last") or {}), **upd})
     try:
         n = morders.refresh(store)
     except kite.RelayError:
@@ -363,7 +381,11 @@ async def orders_review(request: Request):
     if not picked:
         return back("/reconcile", "; ".join(errors) or "Tick at least one stock to order.")
     data, _ = _recon(store)
-    return render(request, "orders_review.html", picked=picked, errors=errors, r=data,
+    _, _, totals = _book_view(store)
+    fund = morders.fund_from_liquid(picked, get_book(store), cfg, _liquid_ref_price(store), totals["total"])
+    if fund:
+        picked.insert(0, fund)
+    return render(request, "orders_review.html", picked=picked, errors=errors, r=data, fund=fund,
                   buy_total=sum(o["value"] for o in picked if o["side"] == "BUY"),
                   sell_total=sum(o["value"] for o in picked if o["side"] == "SELL"))
 
@@ -382,6 +404,35 @@ async def orders_place(request: Request):
     res = morders.place(picked, current_user(request), form.get("to_book") == "on", (week or {}).get("week"), store)
     summary = ", ".join(f"{o['side'].lower()} {o['qty']} {o['symbol']}: {o['status']}" for o in res)
     return back("/reconcile", f"Sent {len(res)} order(s) to Zerodha. {summary}.")
+
+
+@app.post("/gtt/review", response_class=HTMLResponse)
+async def gtt_review(request: Request):
+    store = get_store()
+    picked = mstops.parse(await request.form(), _stops(store))
+    if not picked:
+        return back("/reconcile#stops", "Tick at least one stop to place, update or delete.")
+    return render(request, "gtt_review.html", picked=picked)
+
+
+@app.post("/gtt/place")
+async def gtt_place(request: Request):
+    store = get_store()
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return back("/reconcile#stops", "Not sent: tick the confirmation box on the review page.")
+    picked = mstops.parse(form, _stops(store))  # recomputed from the book, never trusted from the form
+    if not picked:
+        return back("/reconcile#stops", "Nothing to send: the book and Zerodha already match.")
+    res = mstops.apply(picked, current_user(request), store)
+    try:  # re-read so the table shows what Kite now has
+        last = store.get("mom_kite", "last") or {}
+        store.set("mom_kite", "last", {**last, "gtt": kite.call("/gtt-list").get("triggers", [])})
+    except kite.RelayError:
+        pass
+    ok = [r for r in res if r["status"] == "OK"]
+    bad = [f"{r['symbol']}: {r.get('message')}" for r in res if r["status"] != "OK"]
+    return back("/reconcile#stops", f"{len(ok)} GTT stop(s) sent to Zerodha." + (" Failed: " + "; ".join(bad) if bad else ""))
 
 
 @app.post("/orders/refresh")

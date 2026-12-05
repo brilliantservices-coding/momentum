@@ -88,6 +88,10 @@ def portal(monkeypatch):
                     "holdings": [{"symbol": "WEAK", "qty": 20, "t1_qty": 0, "avg": 60, "last": 50}]}
         if path == "/order":
             return {"order_id": f"O{len(sent)}", "status": "OPEN", "filled_qty": 0, "variety": "amo"}
+        if path == "/gtt-list":
+            return {"triggers": []}
+        if path == "/gtt":
+            return {"gtt_id": 11, "price": round(payload["trigger"] * 0.99, 2)}
         if path == "/order-status":
             return {"order_id": payload["order_id"], "status": "COMPLETE", "filled_qty": 10, "avg_price": 401.0}
         raise AssertionError(path)
@@ -128,6 +132,20 @@ def test_portal_reconcile_and_override(portal):
     pos = get_book(store)["positions"]["NEWONE"]
     assert pos["qty"] == 10 and pos["entry"] == 401.0 and pos["stop"] == 370.0
     assert len([j for j in store.list("mom_journal") if j["type"] == "override_buy"]) == 1
+
+    # its stop-loss GTT: waits until Zerodha shows the holding, then Place -> review -> confirm
+    assert "Zerodha does not hold it yet" in client.get("/reconcile").text
+    last = store.get("mom_kite", "last")
+    last["check"]["holdings"].append({"symbol": "NEWONE", "qty": 10, "avg": 401, "last": 405})
+    store.set("mom_kite", "last", last)
+    assert "Review GTT changes (1 to do)" in client.get("/reconcile").text
+    rv = client.post("/gtt/review", data={"gtt_NEWONE": "on"}).text
+    assert "Confirm stop-loss GTTs" in rv and "370.0" in rv
+    assert not any(p == "/gtt" for p, _ in sent)
+    assert "tick the confirmation" in client.post("/gtt/place", data={"gtt_NEWONE": "on"}, follow_redirects=True).text
+    done = client.post("/gtt/place", data={"gtt_NEWONE": "on", "confirm": "on"}, follow_redirects=True).text
+    assert "1 GTT stop(s) sent" in done
+    assert ("/gtt", {"symbol": "NEWONE", "qty": 10, "trigger": 370.0, "last_price": 405, "gtt_id": None}) in sent
 
 
 def test_relay_order(tmp_path, monkeypatch):

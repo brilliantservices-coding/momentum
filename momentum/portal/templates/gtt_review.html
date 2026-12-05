@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "_macros.html" import stock %}{% block body %}
+<h1>Confirm stop-loss GTTs</h1>
+<p class="sub">Each GTT waits in Zerodha. When the stock's price falls to the trigger, Kite places a delivery (CNC) SELL limit order for the quantity shown, priced 1% under the trigger so it still fills if the price gaps down. A GTT is valid for a year or until it triggers.</p>
+<form method="post" action="/gtt/place">
+<div class="tablewrap"><table><thead><tr><th>Action</th><th>Stock</th><th>Qty</th><th>Trigger ₹</th><th>Last ₹</th></tr></thead><tbody>
+{% for o in picked %}<tr><td><strong class="{{ 'cross' if o.op=='DELETE' else 'tick' }}">{{ {'PLACE':'Place','UPDATE':'Update','DELETE':'Delete'}[o.op] }}</strong>{% if o.gtt_id %}<div class="small">GTT {{o.gtt_id}}</div>{% endif %}</td>
+<td>{{ stock(o.symbol) }}</td><td class="num">{{o.qty}}</td><td class="num">{{o.trigger}}</td><td class="num">{{o.last_price or ''}}
+{% if o.op=='DELETE' %}<input type="hidden" name="gttdel_{{o.gtt_id}}" value="on">{% else %}<input type="hidden" name="gtt_{{o.symbol}}" value="on">{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="card"><label class="small"><input type="checkbox" name="confirm"> I understand these set real sell triggers on my Zerodha account</label>
+<div style="margin-top:10px"><button class="danger">Send {{picked|length}} GTT change(s) to Zerodha</button> <a href="/reconcile#stops">Cancel</a></div></div>
+</form>
+{% endblock %}

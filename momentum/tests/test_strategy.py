@@ -162,3 +162,15 @@ def test_liquid_parking_and_summary():
     assert not any(x["symbol"] == "LIQUIDBEES" and x["type"] == "sell" for x in p["changes"])
     spent = sum(b["qty"] * b["price"] for b in buys)
     assert abs(p["liquid"]["qty_after"] * 1000 + p["book"]["cash_after"] + spent - 1_000_000) < 5  # prices are rounded to paise
+
+
+def test_unpark_without_buys_says_why():
+    px = market()
+    c = cfg()
+    m = ranked(px, c)
+    book = {"cash": -50_000, "positions": {"LIQUIDBEES": {"qty": 900, "entry": 1000.0, "stop": 0, "liquid": True,
+                                                         "entry_date": "2026-11-09"}}}
+    p = strategy.propose(m, book, {"regime": "red"}, c, today=date(2026, 11, 14), liquid_price=1000.0)
+    un = [x for x in p["changes"] if x["type"] == "unpark"]
+    assert un and not any(x["type"] == "buy" for x in p["changes"])
+    assert "below its 1% buffer" in un[0]["reasons"][0] and "this week's buys" not in un[0]["reasons"][0]

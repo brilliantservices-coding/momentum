@@ -326,8 +326,11 @@ def propose(m: pd.DataFrame, book: dict, reg: dict, cfg: dict, today: date | Non
                             "reasons": [f"park idle cash in {LIQUID} (liquid fund ETF) instead of leaving it uninvested",
                                         f"keeps {cfg.get('cash_buffer_pct', 1.0):g}% of the book as cash for charges"]})
         elif diff < 0:
+            why = (f"sell {LIQUID} units to pay for this week's buys" if buys else
+                   f"the book's plain cash is below its {cfg.get('cash_buffer_pct', 1.0):g}% buffer "
+                   f"(₹{cash - liq_qty * liquid_price:,.0f} after this week's sells), so sell {LIQUID} units to top it up")
             changes.insert(0, {"type": "unpark", "symbol": LIQUID, "qty": -diff, "price": _f(liquid_price),
-                               "reasons": [f"sell {LIQUID} units to pay for this week's buys"]})
+                               "reasons": [why]})
         liquid["qty_after"] = target
     liquid["value_after"] = _f(liquid["qty_after"] * liquid_price)
     cash -= liquid["qty_after"] * liquid_price
@@ -447,7 +450,7 @@ def summarize(p: dict, cfg: dict) -> list[dict]:
         text = (f"Buy {park['qty']} units of {liq['symbol']} at about ₹{park['price']:,.2f} "
                 f"({_inr(park['qty'] * park['price'])}), so money not needed for stocks earns liquid-fund returns.")
     elif park:
-        text = f"Sell {park['qty']} units of {liq['symbol']} to pay for this week's buys."
+        text = f"Sell {park['qty']} units of {liq['symbol']}: {park['reasons'][0].split(', so ')[0]}."
     elif liq.get("qty_after"):
         text = f"{liq['qty_after']} units of {liq['symbol']} ({_inr(liq['value_after'])}) stay parked; no change needed."
     else:

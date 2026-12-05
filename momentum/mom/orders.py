@@ -51,6 +51,24 @@ def parse(form, max_order_inr: float) -> tuple[list[dict], list[str]]:
     return orders, errors
 
 
+def fund_from_liquid(orders: list[dict], book: dict, cfg: dict, liquid_price: float | None,
+                     book_value: float) -> dict | None:
+    """When the buys cost more than the book's plain cash (after any sells and the cash buffer),
+    returns a LIQUIDBEES sell that pays for them, so the book's cash never goes negative."""
+    if not liquid_price or any(o["symbol"] == LIQUID for o in orders):
+        return None
+    held = int(book.get("positions", {}).get(LIQUID, {}).get("qty", 0))
+    buys = sum(o["value"] for o in orders if o["side"] == "BUY")
+    sells = sum(o["value"] for o in orders if o["side"] == "SELL")
+    short = buys - sells - (float(book.get("cash", 0)) - cfg.get("cash_buffer_pct", 1.0) / 100 * book_value)
+    if short <= 0 or not held:
+        return None
+    price = round(round(liquid_price * 0.995 * 20) / 20, 2)  # a touch under the last price so it fills
+    qty = min(held, int(-(-short // price)), int(float(cfg.get("max_order_inr", 1e12)) // price))
+    return {"symbol": LIQUID, "side": "SELL", "qty": qty, "price": price, "stop": None,
+            "value": round(qty * price, 2), "funding": True}
+
+
 def filled(rec: dict) -> bool:
     """Final and at least partly filled (a cancelled order can still have a partial fill)."""
     return rec.get("status") == "COMPLETE" or (rec.get("status") in FINAL and int(rec.get("filled_qty") or 0) > 0)
