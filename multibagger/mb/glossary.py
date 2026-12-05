@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 GLOSSARY: dict[str, str] = {
-    "tier": "The conviction band from the score: A 78+, B 65+, C 52+, below that Reject. Tier gates can move a stock "
+    "tier": "The conviction band from the score: A 75+, B 62+, C 52+, Research 50-51 (no capital, look again later), below that Reject. Tier gates can move a stock "
             "down (for example, A needs High evidence confidence and a passed sector convergence test).",
     "score": "Conviction score out of 100: the seven signal families added up, minus points for red flags. "
              "It ranks how strong the multibagger case is on the evidence read so far.",
