@@ -18,7 +18,7 @@
 <form class="row" method="get" action="/funnel" style="margin-bottom:10px">{% if stage %}<input type="hidden" name="stage" value="{{stage}}">{% endif %}
 <input type="text" name="q" value="{{q}}" placeholder="Search symbol or name"> <button>Search</button>{% if stage or q %} <a class="btn" href="/funnel">Show all</a>{% endif %}</form>
 {% set cols=[("growth","Growth"),("roce","ROCE"),("cash_conversion","Cash"),("balance_sheet","Debt"),("promoter","Promoter"),("valuation","PEG"),("working_capital","WC")] %}
-{% if rows %}<div class="tablewrap"><table><tr><th>Company</th><th>Mcap ₹cr</th><th>Cap</th><th>Liq</th><th title="Early rejects: pledge over 20%, interest cover under 2, operating cash flow negative 3 years running, Piotroski 2 or lower, exchange surveillance">Rej</th>{% for k,l in cols %}<th title="{{rule_labels[k]}}">{{l}}</th>{% endfor %}<th>Met</th><th>Reached</th><th>Stopped because</th></tr>
+{% if rows %}<div class="tablewrap"><table><tr><th>Company</th><th>Mcap ₹cr</th><th>Cap</th><th>Liq</th><th>Rej{{ info('early_rejects') }}</th>{% for k,l in cols %}<th title="{{rule_labels[k]}}">{{l}}</th>{% endfor %}<th>Met</th><th>Reached</th><th>Stopped because</th></tr>
 {% macro mark(v) %}{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %}{% endmacro %}
 {% for r in rows %}<tr><td><a href="/stock/{{r.id}}"><strong>{{r.id}}</strong></a><br><span class="small">{{ stock_link(r.id, r.name) }}</span></td>
 <td class="num">{{ "{:,.0f}".format(r.mcap) if r.mcap is not none else '–' }}</td>

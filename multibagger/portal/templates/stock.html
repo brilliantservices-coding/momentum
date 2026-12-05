@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% block body %}
 <p class="small"><a href="/candidates">← Watchlist</a>{% if memo %} · <a href="/research/{{sym}}">Full research memo</a>{% endif %} · <a href="/filings?symbol={{sym}}">Filings</a></p>
 <h1>{{sym}} {% if score.tier %}<span class="pill {{'on' if score.tier in ('A','B') else 'off' if score.tier=='Reject' else ''}}">tier {{score.tier}}</span>{% endif %}
-{% if cand.lane %}<span class="pill on">{{cand.lane}} lane</span>{% endif %}</h1>
-<p class="sub">{{ stock_link(sym, cand.name or fund.name) }}{% if cand.industry or fund.industry %} · {{cand.industry or fund.industry}}{% endif %}{% if cand.playbook %} · playbook <strong>{{playbooks.get(cand.playbook, {}).get('name', cand.playbook)}}</strong>{% endif %}
+{% if cand.lane %}<span class="pill on">{{cand.lane}} lane</span>{{ info('lane') }}{% endif %}</h1>
+<p class="sub">{{ stock_link(sym, cand.name or fund.name) }}{% if cand.industry or fund.industry %} · {{cand.industry or fund.industry}}{% endif %}{% if cand.playbook %} · playbook <strong>{{playbooks.get(cand.playbook, {}).get('name', cand.playbook)}}</strong>{{ info('playbook') }}{% endif %}
 {% if fund.mcap %} · ₹{{"{:,.0f}".format(fund.mcap)}} cr{% endif %}</p>
 {% if not qualified %}<div class="banner">Not health-qualified for AI research{% if cand %} (it isn't on the watchlist through either lane{% if cand.lanes and cand.lanes.compounder and not cand.lanes.inflection %}, or meets fewer rules than the Settings minimum{% endif %}){% endif %}. Scheduled AI runs skip it; you can still run a stage for it below.</div>{% endif %}
 
@@ -12,7 +12,7 @@
 <td><span class="pill {{'on' if s.state=='done' else 'off' if s.state=='failed' else 'soft' if s.state in ('partial','waiting') else ''}}">{{ {'done':'done','todo':'to do','partial':'partly done','waiting':'waiting','failed':'stopped here','na':'not needed'}[s.state] }}</span></td>
 <td class="small">{{s.detail}}{% if s.request and s.request.status=='queued' %}<br><strong>Requested {{s.request.requested|ist}}: queued</strong>{% elif s.request %}<br>Last request {{s.request.finished|ist}}: {{s.request.result}}{% endif %}</td>
 <td class="small">{{s.when|ist if s.when else '–'}}</td>
-<td>{% if s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td></tr>{% endfor %}
+<td>{% if s.agent == 'documents' %}<form method="post" action="/stock/{{sym}}/documents"><button{% if s.state=='todo' %} class="primary"{% endif %} title="Put {{sym}} first on the PC task's download list (annual report, presentation, concall transcript)">Fetch</button></form>{% elif s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td></tr>{% endfor %}
 </table></div>
 <p class="small">Running a stage here handles this stock only, even if its inputs haven't changed. If that agent is busy, the request waits and goes first in its next run. Usual order: Fundamentals → Screen → Fact extraction → Company analyst → Red team.</p>
 
@@ -25,13 +25,13 @@
 {% if cand.trigger_events %}<ul class="small">{% for t in cand.trigger_events %}<li>{{t}}</li>{% endfor %}</ul>{% else %}<p class="small">No change signals yet.</p>{% endif %}
 <p class="small">Needs signals from two different groups (demand, margin, returns, filing events): {{(cand.signal_groups or [])|join(', ') or 'none'}}.
 {% if cand.health %}Health: {% for k,v in cand.health.items() %}{{'✓' if v else '✗'}} {{k|replace('_',' ')}}{{', ' if not loop.last}}{% endfor %}.{% endif %}</p></div>
-<div class="card"><h3>Inflection score (numbers only){% if cand.quant_bis is not none %}: {{cand.quant_bis}}/100{% endif %}</h3>
+<div class="card"><h3>Inflection score (numbers only){% if cand.quant_bis is not none %}: {{cand.quant_bis}}/100{% endif %}{{ info('quant_bis') }}</h3>
 {% if cand.quant_bis_parts %}<ul class="small">{% for k,v in cand.quant_bis_parts.items() %}<li>{{k|replace('_',' ')|capitalize}}: {{v}} / {{bis_weights[k]}}</li>{% endfor %}</ul>{% endif %}
-<p class="small">Research priority {{cand.research_priority}}. Ranks the AI queue; the analyst's own BIS replaces it once the stock is analysed.</p></div>
+<p class="small">Research priority {{cand.research_priority}}{{ info('research_priority') }}. Ranks the AI queue; the analyst's own BIS replaces it once the stock is analysed.</p></div>
 </div>
 {% endif %}
 
-<h2>Change variables and reinvestment</h2>
+<h2>Change variables{{ info('change_variables') }} and reinvestment{{ info('reinvestment') }}</h2>
 {% set cv=[("revenue_growth_1y","Revenue growth, last year %"),("revenue_acceleration","Revenue acceleration (pts)"),("qtr_acceleration","Latest quarter vs last year (pts)"),("revenue_growth_ttm","TTM revenue growth %"),("relative_growth_gap","Growth vs sector (pts)"),("ebitda_margin","EBITDA margin %"),("margin_delta","Margin change, annual (pts)"),("qtr_margin_delta","Margin change, quarter on year-ago (pts)"),("incremental_roce","Incremental ROCE %"),("sales_to_capital_delta","Sales/capital change"),("reinvestment_rate","Reinvestment rate (net capex / NOPAT) %"),("cwip_to_net_block","CWIP / net block %"),("reinvestment_growth","Growth funded at current returns %")] %}
 <div class="tablewrap"><table><tr><th>Measure</th><th>Value</th><th>Industry percentile</th></tr>
 {% for k,l in cv %}<tr><td>{{l}}</td><td class="num">{{ "%.1f"|format(fund[k]) if fund[k] is number else '–' }}</td><td class="num">{{ (cand.peer_pct or {}).get(k, '–') }}</td></tr>{% endfor %}

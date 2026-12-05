@@ -13,7 +13,7 @@
 {% if not can_act %}<script>
 // Read-only viewer: every action control is greyed out (the server refuses the actions too).
 window.mbLock = function (root) {
-  root.querySelectorAll('form[method="post"], form[method="POST"]').forEach(f => {
+  root.querySelectorAll('form[method="post"]:not(.viewer-ok), form[method="POST"]:not(.viewer-ok)').forEach(f => {
     const stage = /\/(agents|pipeline|stock)\//.test(f.getAttribute('action') || '');
     f.querySelectorAll('button, input[type="submit"]').forEach(b => {
       b.classList.add('locked'); b.setAttribute('aria-disabled', 'true'); b.disabled = false;
@@ -23,7 +23,7 @@ window.mbLock = function (root) {
   });
 };
 document.addEventListener('submit', e => {
-  if ((e.target.method || '').toLowerCase() === 'post') { e.preventDefault(); e.stopImmediatePropagation(); }
+  if ((e.target.method || '').toLowerCase() === 'post' && !e.target.classList.contains('viewer-ok')) { e.preventDefault(); e.stopImmediatePropagation(); }
 }, true);
 mbLock(document);
 </script>{% endif %}

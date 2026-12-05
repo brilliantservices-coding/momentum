@@ -3,7 +3,7 @@
 <h2>Conviction scores</h2>
 {% if scores %}<form method="post" action="/research/rescore" class="row"><button title="Uses each memo's saved points and evidence; no LLM calls">Recalculate scores with current rules</button>
 <span class="small">{% if rescore %}Last recalculated {{rescore.at|ist}} ({{rescore.rescored}} stocks).{% else %}Scoring rules were revised on 8 Nov; existing scores still use the old rules.{% endif %}</span></form>{% endif %}
-{% if scores %}<div class="tablewrap"><table><tr><th>Company</th><th>Score</th><th>Tier</th><th>Evidence</th><th>BIS</th><th>Playbook / archetype</th><th>Red team</th><th>Analysed</th></tr>
+{% if scores %}<div class="tablewrap"><table><tr><th>Company</th><th>Score{{ info('score') }}</th><th>Tier{{ info('tier') }}</th><th>Evidence{{ info('evidence_confidence') }}</th><th>BIS{{ info('bis') }}</th><th>Playbook / archetype{{ info('playbook') }}</th><th>Red team{{ info('red_team') }}</th><th>Analysed</th></tr>
 {% for s in scores %}<tr><td><a href="/research/{{s.id}}"><strong>{{s.id}}</strong></a>{% if s.id in held %} <span class="pill on">held</span>{% endif %}<br><span class="small">{{ stock_link(s.id, s.name) }}</span></td>
 <td class="num">{{s.score}}{% if s.previous_score is not none and s.previous_score != s.score %} <span class="small">(was {{s.previous_score}})</span>{% endif %}</td>
 <td><span class="pill {{'on' if s.tier in ('A','B') else 'off' if s.tier=='Reject' else ''}}">{{s.tier}}</span></td>

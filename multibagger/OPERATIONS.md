@@ -179,6 +179,33 @@ model call. A file with the same name but new content is read again: its old fac
 version is kept as `<name>@<date>`. `wanted.json` lists each stock's checksums under `sha256`, so the desktop
 task can re-upload a file whose content changed instead of skipping by name.
 
+### Documents on demand, and "not fetched" vs "not available"
+
+"Fetch documents" on a stock's research or stages page puts it first in `docs/wanted.json` (marked
+`"requested": true`), right away. The PC documents task runs daily: on most days it only fetches the requested
+stocks, and on Saturdays it fetches the full top-50 list as well. After each run it writes `docs/fetch_report.json`:
+
+```json
+{"updated": "2026-12-06T08:30:00", "stocks": {"SYMBOL": {"found": ["concall-Q2FY27.pdf"],
+  "not_found": [{"type": "concall", "note": "company does not publish transcripts"}]}}}
+```
+
+The research page's "What this research is based on" table then shows, for each document type, one of these states:
+- read
+- waiting (downloaded, not yet extracted)
+- not available (the task looked and found none)
+- on exchange (a concall filing exists)
+- not fetched (never downloaded)
+
+Run Fact extraction and then the Company analyst for the stock to use the new documents. The request is marked
+done when the first document for it is read.
+
+### Viewer comments
+
+Everyone who can open the portal, viewers included, can share a view at the bottom of a research page
+(`comments/`, 2,000 characters, 20 a day per person). Owners can remove any comment, and authors can remove their own.
+These two form posts are the only ones the read-only rule lets through (`VIEWER_POSTS` in portal/app.py).
+
 ### Read-only viewers
 
 `ADMIN_EMAILS` in infra/config.env (default: all of `OWNER_EMAILS`) may run agents and change settings.

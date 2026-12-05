@@ -83,7 +83,7 @@ def run(store, log) -> dict:
 
 
 def publish_docs_wanted(store, n: int = DOCS_WANTED) -> list[dict]:
-    """The top-n eligible stocks, for the desktop task that downloads their annual report, latest investor
+    """Stocks requested on their page (marked "requested") and then the top-n eligible stocks, for the desktop task that downloads their annual report, latest investor
     presentation and concall transcript into inbox/docs/<SYMBOL>/ (see OPERATIONS.md)."""
     from ..blob import get_blob
     from ._context import eligible
@@ -97,8 +97,14 @@ def publish_docs_wanted(store, n: int = DOCS_WANTED) -> list[dict]:
         for f in [d.get("file", "").rsplit("/", 1)[-1]] + list(d.get("duplicates") or []):
             if f and d.get("sha256"):
                 sums.setdefault(d.get("symbol"), {})[f] = d["sha256"]
+    from .. import requests as req
+    asked = req.queued(store, "documents")  # requested on a stock's page: first, whatever their rank
+    cands = {c["id"]: c for c in store.list("candidates")} if asked else {}
+    pick = [cands.get(s) or {"id": s} for s in asked]
+    pick += [c for c in eligible(store) if c["id"] not in asked][:n]
     rows = [{"symbol": c["id"], "name": c.get("name"), "lane": c.get("lane"), "playbook": c.get("playbook"),
-             "have": sorted(have.get(c["id"], [])), "sha256": sums.get(c["id"], {})} for c in eligible(store)[:n]]
+             "requested": c["id"] in asked,
+             "have": sorted(have.get(c["id"], [])), "sha256": sums.get(c["id"], {})} for c in pick]
     get_blob().put("docs/wanted.json", json.dumps({"updated": now_iso(), "stocks": rows}, indent=1).encode(),
                    "application/json")
     store.set("control", "docs_wanted", {"updated": now_iso(), "symbols": [r["symbol"] for r in rows]})

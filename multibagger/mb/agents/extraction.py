@@ -194,6 +194,7 @@ def _extract_doc(store, path: str) -> int:
     blob.move(path, dest)
     store.set("documents", doc_id, {"symbol": sym, "file": dest, "kind": kind, "source_grade": grade,
                                     "facts": len(facts), "note": note, "extracted": stamp, "sha256": digest})
+    requests.finish(store, "documents", [sym], f"{kind} read")
     return len(facts)
 
 
