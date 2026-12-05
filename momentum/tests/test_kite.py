@@ -94,6 +94,7 @@ def test_portal_zerodha_page(monkeypatch):
         return {"/status": {"connected": False}, "/session": {"user_id": "TOA478"},
                 "/check": {"user_id": "TOA478", "user_name": "S", "egress_ip": "34.93.168.72", "cash_available": 1,
                            "holdings_count": 0},
+                "/gtt-list": {"triggers": []},
                 "/test-order": {"order_id": "O1", "final_status": "CANCELLED", "history": [], "price": 970}}[path]
     monkeypatch.setattr(kite, "call", fake_call)
     assert "Connect Zerodha" in client.get("/zerodha").text

@@ -11,8 +11,11 @@ Endpoints (all POST, JSON):
   /test-order {price}          -> 1 x LIQUIDBEES limit buy at a price that cannot fill, cancelled at once
   /order {symbol, side, qty, price} -> one CNC limit order (an override the owner confirmed in the portal)
   /order-status {order_id}     -> the order's latest state in Kite
+  /gtt-list                    -> active GTT triggers (read-only)
+  /gtt {symbol, qty, trigger, last_price, gtt_id?} -> place or modify a single-leg stop-loss GTT (SELL, CNC)
+  /gtt-delete {gtt_id}         -> delete a GTT trigger
   /status                      -> whether a session for today exists
-Only /test-order and /order can place orders.
+Only /test-order, /order and /gtt can place orders (a GTT places its sell when the stop triggers).
 """
 from __future__ import annotations
 
@@ -228,3 +231,64 @@ async def order_status(request: Request):
     if not oid.isalnum() or len(oid) > 32:
         raise HTTPException(400, "missing order_id")
     return _state(_session()["access_token"], oid)
+
+
+GTT_SLIP = 0.01  # the stop's sell limit sits 1% under the trigger so it still fills on a gap down
+
+
+def _gtt_view(g: dict) -> dict:
+    cond, orders = g.get("condition") or {}, g.get("orders") or [{}]
+    return {"gtt_id": g.get("id"), "symbol": cond.get("tradingsymbol"), "status": g.get("status"),
+            "type": g.get("type"), "trigger": (cond.get("trigger_values") or [None])[0],
+            "side": orders[0].get("transaction_type"), "qty": orders[0].get("quantity"),
+            "price": orders[0].get("price"), "product": orders[0].get("product")}
+
+
+@app.post("/gtt-list")
+def gtt_list(request: Request):
+    _auth(request)
+    rows = _kite("GET", "/gtt/triggers", _session()["access_token"]) or []
+    return {"triggers": [_gtt_view(g) for g in rows if g.get("status") == "active"]}
+
+
+@app.post("/gtt")
+async def gtt(request: Request):
+    """A stop-loss for a holding: when the price falls to `trigger`, Kite places a CNC SELL limit
+    order for `qty` at 1% under the trigger. With gtt_id, the existing trigger is modified."""
+    _auth(request)
+    b = await request.json()
+    sym = str(b.get("symbol", "")).upper()
+    try:
+        qty, trig, last = int(b.get("qty") or 0), round(float(b.get("trigger") or 0), 2), float(b.get("last_price") or 0)
+        gid = int(b["gtt_id"]) if b.get("gtt_id") not in (None, "") else None
+    except (TypeError, ValueError):
+        raise HTTPException(400, "qty, trigger, last_price and gtt_id must be numbers")
+    if not SYMBOL.match(sym) or not 1 <= qty <= 100000 or trig <= 0 or last <= 0:
+        raise HTTPException(400, "need symbol, qty, trigger and last_price")
+    if trig >= last:
+        raise HTTPException(400, f"the stop {trig} must be below the last price {last}")
+    if qty * last > MAX_ORDER_INR:
+        raise HTTPException(400, f"position value above the relay limit of {MAX_ORDER_INR:,.0f}")
+    price = round(round(trig * (1 - GTT_SLIP) * 20) / 20, 2)  # tick size 0.05
+    data = {"type": "single",
+            "condition": json.dumps({"exchange": "NSE", "tradingsymbol": sym, "trigger_values": [trig], "last_price": last}),
+            "orders": json.dumps([{"exchange": "NSE", "tradingsymbol": sym, "transaction_type": "SELL", "quantity": qty,
+                                   "order_type": "LIMIT", "product": "CNC", "price": price}])}
+    tok = _session()["access_token"]
+    if gid:
+        res = _kite("PUT", f"/gtt/triggers/{gid}", tok, data=data)
+    else:
+        res = _kite("POST", "/gtt/triggers", tok, data=data)
+    return {"gtt_id": res.get("trigger_id") or gid, "symbol": sym, "qty": qty, "trigger": trig, "price": price,
+            "modified": bool(gid)}
+
+
+@app.post("/gtt-delete")
+async def gtt_delete(request: Request):
+    _auth(request)
+    try:
+        gid = int((await request.json()).get("gtt_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "missing gtt_id")
+    _kite("DELETE", f"/gtt/triggers/{gid}", _session()["access_token"])
+    return {"gtt_id": gid, "deleted": True}

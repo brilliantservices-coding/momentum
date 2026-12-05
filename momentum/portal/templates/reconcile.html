@@ -46,6 +46,20 @@ Reading places nothing.</span></div>
 <p><button class="primary">Review selected orders</button> <span class="small">Nothing is sent until you confirm on the next page.</span></p>
 </form>
 
+
+<h2 id="stops">Stop-losses in Zerodha (GTT)</h2>
+<p class="sub">Each stock in the {{book_name}} book should have a GTT in Zerodha that sells it at the book's stop. New buys and stops raised at sign-off show up here as Place or Update. Nothing is sent until you confirm on the next page.</p>
+{% if stops.rows %}<form method="post" action="/gtt/review"><div class="tablewrap"><table><thead><tr><th></th><th>Stock</th><th>Status</th><th>Book qty · stop</th><th>Last</th><th>Zerodha GTT</th><th>Note</th></tr></thead><tbody>
+{% for s in stops.rows %}<tr><td>{% if s.action in ('PLACE','UPDATE') %}<input type="checkbox" name="gtt_{{s.symbol}}" checked>{% endif %}</td>
+<td>{{ stock(s.symbol) }}</td><td><span class="pill {{ 'succeeded' if s.action=='OK' else 'failed' if s.action=='SELL?' else '' }}">{{ {'PLACE':'Place','UPDATE':'Update','OK':'OK','WAIT':'Wait','SELL?':'Sell?','UNKNOWN':'Not read'}[s.action] }}</span></td>
+<td class="num">{{s.qty}} · {{s.stop}}</td><td class="num">{{s.last}}</td>
+<td class="num">{% if s.gtt %}{{s.gtt.qty}} @ {{s.gtt.trigger}}{% else %}–{% endif %}</td><td class="small">{{s.note}}</td></tr>{% endfor %}
+{% for g in stops.orphans %}<tr><td><input type="checkbox" name="gttdel_{{g.gtt_id}}"></td><td>{{ stock(g.symbol) }}</td><td><span class="pill">Not in book</span></td><td></td><td></td>
+<td class="num">{{g.qty}} @ {{g.trigger}}</td><td class="small">GTT {{g.gtt_id}} for a stock the book does not hold (sold, or your own). Tick to delete it.</td></tr>{% endfor %}
+</tbody></table></div>
+<p><button class="primary">Review GTT changes{% if stops.todo %} ({{stops.todo}} to do){% endif %}</button></p></form>
+{% else %}<div class="card empty">The book holds no stocks.</div>{% endif %}
+
 <h2>Override orders</h2>
 <form method="post" action="/orders/refresh"><button>Update order status</button></form>
 {% if orders %}<div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Sent</th><th>Order</th><th>Status</th><th>Filled</th><th>Book</th><th>By</th></tr></thead><tbody>

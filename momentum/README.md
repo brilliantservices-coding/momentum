@@ -107,8 +107,15 @@ Orders you place by hand in Kite web or the app cannot carry a tag, so this book
   `/kite/callback?request_token=…` → the relay exchanges it for an access token.
 - **What it can do:** `/check` reads profile, funds and holdings. `/test-order` places 1
   LIQUIDBEES limit BUY at 3% below the last price (it cannot fill), tagged Momentum, then cancels
-  it. There is no endpoint that places real strategy orders. Adding one needs your explicit
-  decision.
+  it. `/order` places one CNC limit order that you confirmed on the Reconcile page. `/gtt`,
+  `/gtt-list` and `/gtt-delete` manage stop-loss GTTs.
+- **Stop-loss GTTs:** the Reconcile page's "Stop-losses in Zerodha" section compares every book
+  position with the GTTs in Kite and offers Place (new buy), Update (stop raised at sign-off, or
+  quantity changed) or Delete (a GTT for a stock the book no longer holds). Each GTT is a single
+  trigger at the book's stop that sells the held quantity, CNC, with a limit 1% under the trigger.
+  Nothing is sent until you tick the confirmation box.
+- **Funding buys:** when override buys cost more than the book's plain cash, the review page adds
+  a LIQUIDBEES sell for the shortfall, so the book's cash does not go negative.
 
 ## Shared with the multibagger app
 

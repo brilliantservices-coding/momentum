@@ -1,0 +1,75 @@
+"""Stop-loss GTTs: relay endpoints (Kite mocked), the book-vs-Kite comparison, and LIQUIDBEES funding."""
+import json
+
+from mom import orders, stops
+from mom.config import DEFAULTS
+from tests.test_kite import FakeResp, relay  # noqa: F401  (fixture)
+
+
+def test_relay_gtt_place_modify_list_delete(relay):  # noqa: F811
+    mod, c, calls = relay
+    h = {"x-relay-token": "t0k"}
+    c.post("/session", headers=h, json={"request_token": "RT"})
+    orig = mod.requests.request
+
+    def fake(method, url, headers=None, timeout=None, **kw):
+        if "/gtt/triggers" in url:
+            calls.append((method, url, kw.get("data"), headers))
+            if method == "GET":
+                return FakeResp({"data": [
+                    {"id": 7, "status": "active", "type": "single",
+                     "condition": {"tradingsymbol": "MCX", "trigger_values": [3295.05]},
+                     "orders": [{"transaction_type": "SELL", "quantity": 10, "price": 3262.1, "product": "CNC"}]},
+                    {"id": 8, "status": "triggered", "condition": {"tradingsymbol": "X", "trigger_values": [1]}, "orders": [{}]}]})
+            return FakeResp({"data": {"trigger_id": 7 if method == "PUT" else 9}})
+        return orig(method, url, headers=headers, timeout=timeout, **kw)
+
+    mod.requests.request = fake
+    lst = c.post("/gtt-list", headers=h).json()["triggers"]
+    assert lst == [{"gtt_id": 7, "symbol": "MCX", "status": "active", "type": "single", "trigger": 3295.05,
+                    "side": "SELL", "qty": 10, "price": 3262.1, "product": "CNC"}]
+    r = c.post("/gtt", headers=h, json={"symbol": "mcx", "qty": 10, "trigger": 3539.0, "last_price": 4112.3}).json()
+    post = calls[-1]
+    assert post[0] == "POST" and r["gtt_id"] == 9 and r["price"] == 3503.6
+    cond, order = json.loads(post[2]["condition"]), json.loads(post[2]["orders"])[0]
+    assert cond["trigger_values"] == [3539.0] and cond["tradingsymbol"] == "MCX"
+    assert order["transaction_type"] == "SELL" and order["product"] == "CNC" and order["quantity"] == 10
+    r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3600, "last_price": 4112.3, "gtt_id": 7}).json()
+    assert calls[-1][0] == "PUT" and calls[-1][1].endswith("/gtt/triggers/7") and r["modified"]
+    assert c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 4200, "last_price": 4112.3}).status_code == 400
+    assert c.post("/gtt", json={"symbol": "MCX", "qty": 1, "trigger": 1, "last_price": 2}).status_code == 401
+    assert c.post("/gtt-delete", headers=h, json={"gtt_id": 7}).json()["deleted"]
+    assert calls[-1][0] == "DELETE"
+
+
+def test_stops_build():
+    book = {"positions": {"MCX": {"qty": 10, "entry": 3539.0, "stop": 3539.0},
+                          "NEWBUY": {"qty": 5, "entry": 100.0, "stop": 92.0},
+                          "SAME": {"qty": 4, "entry": 50.0, "stop": 45.0},
+                          "PENDING": {"qty": 3, "entry": 10.0, "stop": 9.0},
+                          "LIQUIDBEES": {"qty": 500, "entry": 1000.0, "stop": 0, "liquid": True}}}
+    holdings = [{"symbol": "MCX", "qty": 10, "last": 4112.3}, {"symbol": "NEWBUY", "qty": 5, "last": 101},
+                {"symbol": "SAME", "qty": 4, "last": 52}, {"symbol": "OLD", "qty": 0, "last": 1}]
+    gtts = [{"gtt_id": 7, "symbol": "MCX", "side": "SELL", "qty": 10, "trigger": 3295.05},
+            {"gtt_id": 8, "symbol": "SAME", "side": "SELL", "qty": 4, "trigger": 45.0},
+            {"gtt_id": 9, "symbol": "OLD", "side": "SELL", "qty": 3, "trigger": 1.0}]
+    out = stops.build(book, {}, holdings, gtts)
+    by = {r["symbol"]: r for r in out["rows"]}
+    assert "LIQUIDBEES" not in by
+    assert by["MCX"]["action"] == "UPDATE" and by["MCX"]["gtt_id"] == 7
+    assert by["NEWBUY"]["action"] == "PLACE" and by["SAME"]["action"] == "OK" and by["PENDING"]["action"] == "WAIT"
+    assert [g["gtt_id"] for g in out["orphans"]] == [9] and out["todo"] == 2
+    picked = stops.parse({"gtt_MCX": "on", "gtt_SAME": "on", "gttdel_9": "on"}, out)
+    assert [(p["op"], p["symbol"]) for p in picked] == [("UPDATE", "MCX"), ("DELETE", "OLD")]
+    assert picked[0]["trigger"] == 3539.0 and picked[0]["last_price"] == 4112.3
+    assert stops.build(book, {}, holdings, None)["rows"][0]["action"] == "UNKNOWN"
+
+
+def test_buys_funded_from_liquidbees():
+    book = {"cash": 5_000, "positions": {"LIQUIDBEES": {"qty": 790, "entry": 1000.0, "stop": 0, "liquid": True}}}
+    cfg = dict(DEFAULTS)
+    buys = [{"symbol": "A", "side": "BUY", "qty": 10, "price": 4000.0, "value": 40_000.0}]
+    f = orders.fund_from_liquid(buys, book, cfg, 1000.0, 1_000_000)
+    assert f["symbol"] == "LIQUIDBEES" and f["side"] == "SELL" and f["qty"] * f["price"] >= 40_000 + 10_000 - 5_000
+    sells = buys + [{"symbol": "B", "side": "SELL", "qty": 100, "price": 500.0, "value": 50_000.0}]
+    assert orders.fund_from_liquid(sells, book, cfg, 1000.0, 1_000_000) is None
