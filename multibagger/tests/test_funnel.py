@@ -60,7 +60,7 @@ def test_stock_links_to_yahoo():
     from portal.app import stock_link
     assert 'href="https://finance.yahoo.com/quote/ALPHA.NS/"' in stock_link("ALPHA", "Alpha <Ltd>")
     assert "Alpha &lt;Ltd&gt;" in stock_link("ALPHA", "Alpha <Ltd>")
-    assert "522101.BO" in stock_link("522101")
+    assert "lookup/?s=522101" in stock_link("522101")
 
 
 def test_stale_running_runs_show_stopped(env):

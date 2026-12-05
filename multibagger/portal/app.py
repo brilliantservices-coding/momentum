@@ -37,14 +37,44 @@ templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.filters["ist"] = ist
 
 
+_NAME_WORDS = re.compile(r"\b(limited|ltd|the|india|co|company|corporation|corp|inc)\b")
+_nse_cache: dict = {"at": 0.0, "map": {}}
+
+
+def _name_key(name) -> str:
+    return " ".join(_NAME_WORDS.sub(" ", re.sub(r"[^a-z0-9 ]+", " ", str(name or "").lower())).split())
+
+
+def _nse_by_name() -> dict:
+    """Company name -> NSE symbol from the universe list (cached 1 h), to link BSE-coded stocks to their NSE quote."""
+    import time
+    if time.time() - _nse_cache["at"] > 3600:
+        try:
+            m = {}
+            for u in get_store().list("universe"):
+                k = _name_key(u.get("name"))
+                if k and not str(u["id"]).isdigit():
+                    m.setdefault(k, u["id"])
+            _nse_cache.update(at=time.time(), map=m)
+        except Exception:
+            _nse_cache.update(at=time.time(), map={})
+    return _nse_cache["map"]
+
+
 def stock_link(symbol, name=None):
-    """A company's name (or symbol) linking to its Yahoo Finance page; BSE-only codes use .BO."""
+    """A company's name (or symbol) linking to its Yahoo Finance page. NSE symbols open the quote (.NS); a BSE-only
+    stock is keyed by its numeric scrip code, which Yahoo doesn't use: it links to the NSE quote when the company
+    name matches an NSE listing, otherwise to Yahoo's search for the name."""
     from markupsafe import Markup, escape
     sym = str(symbol or "").strip().upper()
     if not sym:
         return escape(name or "")
-    suffix = "BO" if sym.isdigit() else "NS"
-    url = f"https://finance.yahoo.com/quote/{quote(sym)}.{suffix}/"
+    if sym.isdigit():  # a BSE scrip code: Yahoo doesn't use these (it lists KENNAMET.BO, not 505890.BO)
+        nse = _nse_by_name().get(_name_key(name))
+        url = (f"https://finance.yahoo.com/quote/{quote(nse)}.NS/" if nse
+               else f"https://finance.yahoo.com/lookup/?s={quote(str(name or sym))}")
+    else:
+        url = f"https://finance.yahoo.com/quote/{quote(sym)}.NS/"
     return Markup(f'<a class="ext" href="{url}" target="_blank" rel="noopener" title="Open on Yahoo Finance">'
                   f'{escape(name or sym)} ↗</a>')
 
@@ -60,8 +90,22 @@ def info(key: str, text: str | None = None):
     tip = text or GLOSSARY.get(key)
     if not tip:
         return ""
-    return Markup(f'<span class="info" tabindex="0" role="img" aria-label="{escape(tip)}" '
-                  f'data-tip="{escape(tip)}">i</span>')
+    return Markup(f'<span class="info" tabindex="0" role="img" aria-label="{escape(tip)}" data-tip="{escape(tip)}">'
+                  '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="7" '
+                  'fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="7.25" y="7" width="1.5" height="4.5" '
+                  'rx=".75" fill="currentColor"/><circle cx="8" cy="4.9" r=".95" fill="currentColor"/></svg></span>')
+
+
+def _asset_version() -> str:
+    """Changes whenever style.css changes, so browsers fetch the new stylesheet after a deploy."""
+    import hashlib
+    try:
+        return hashlib.md5((HERE / "static" / "style.css").read_bytes()).hexdigest()[:10]
+    except OSError:
+        return "0"
+
+
+templates.env.globals["asset_v"] = _asset_version()
 
 
 templates.env.globals["info"] = info
@@ -617,7 +661,7 @@ def research_company(request: Request, symbol: str):
     fund = store.get("fundamentals", sym) or {}
     return render(request, "research_company.html", sym=sym, memo=memo or {}, score=score or {},
                   redteam=store.get("redteam", sym), facts=facts, history=history,
-                  fundamentals=fund, weights=WEIGHTS, sources=_sources(store, sym),
+                  fundamentals=fund, weights=WEIGHTS,
                   cand=store.get("candidates", sym) or {}, comments=comments, me=current_user(request),
                   msg=request.query_params.get("msg", ""))
 
@@ -729,6 +773,9 @@ def _stock_stages(store, sym: str) -> dict:
                                                            "Fetch puts it first")),
                      can_run=False))
     stages[-1]["request"] = reqs.get("documents")
+    unavailable = [d["label"].lower() for d in _sources(store, sym)["docs"] if d["state"] == "unavailable"]
+    if unavailable:
+        stages[-1]["detail"] += " · not available from the company: " + ", ".join(unavailable)
     ext_state = "done" if (filings or docs_done) and not unextracted and not docs_waiting else (
         "partial" if facts else "todo")
     stages.append(st("extraction", "Fact extraction", ext_state,
