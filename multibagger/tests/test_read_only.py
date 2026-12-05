@@ -150,10 +150,15 @@ def test_document_request_puts_stock_first_on_download_list(portal):
     assert "not available from the company: concall transcript" in client(ADMIN).get("/stock/ZETA").text
 
 
-def test_yahoo_links_and_info_icons():
+def test_yahoo_links_and_info_icons(env):
     import portal.app as pa
+    store, _ = env
+    pa._nse_cache["at"] = 0
+    store.set("universe", "KENNAMET", {"name": "Kennametal India Limited"})
     assert "quote/ALPHA.NS/" in pa.stock_link("ALPHA", "Alpha Ltd")
-    link = pa.stock_link("505890", "Kennametal India")
-    assert ".BO" not in link and "lookup/?s=Kennametal%20India" in link
+    assert "quote/KENNAMET.NS/" in pa.stock_link("505890", "Kennametal India Ltd.")
+    link = pa.stock_link("522101", "Obscure Bse Only Ltd")
+    assert ".BO" not in link and "lookup/?s=Obscure%20Bse%20Only%20Ltd" in link
+    pa._nse_cache["at"] = 0
     icon = pa.info("bis")
     assert "<svg" in icon and "data-tip=" in icon and ">i<" not in icon

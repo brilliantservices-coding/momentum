@@ -37,15 +37,42 @@ templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.filters["ist"] = ist
 
 
+_NAME_WORDS = re.compile(r"\b(limited|ltd|the|india|co|company|corporation|corp|inc)\b")
+_nse_cache: dict = {"at": 0.0, "map": {}}
+
+
+def _name_key(name) -> str:
+    return " ".join(_NAME_WORDS.sub(" ", re.sub(r"[^a-z0-9 ]+", " ", str(name or "").lower())).split())
+
+
+def _nse_by_name() -> dict:
+    """Company name -> NSE symbol from the universe list (cached 1 h), to link BSE-coded stocks to their NSE quote."""
+    import time
+    if time.time() - _nse_cache["at"] > 3600:
+        try:
+            m = {}
+            for u in get_store().list("universe"):
+                k = _name_key(u.get("name"))
+                if k and not str(u["id"]).isdigit():
+                    m.setdefault(k, u["id"])
+            _nse_cache.update(at=time.time(), map=m)
+        except Exception:
+            _nse_cache.update(at=time.time(), map={})
+    return _nse_cache["map"]
+
+
 def stock_link(symbol, name=None):
     """A company's name (or symbol) linking to its Yahoo Finance page. NSE symbols open the quote (.NS); a BSE-only
-    stock is keyed by its numeric scrip code, which Yahoo doesn't use, so it opens Yahoo's search for the name."""
+    stock is keyed by its numeric scrip code, which Yahoo doesn't use: it links to the NSE quote when the company
+    name matches an NSE listing, otherwise to Yahoo's search for the name."""
     from markupsafe import Markup, escape
     sym = str(symbol or "").strip().upper()
     if not sym:
         return escape(name or "")
-    if sym.isdigit():  # a BSE scrip code: Yahoo lists BSE stocks by ticker (KENNAMET.BO), not by code
-        url = f"https://finance.yahoo.com/lookup/?s={quote(str(name or sym))}"
+    if sym.isdigit():  # a BSE scrip code: Yahoo doesn't use these (it lists KENNAMET.BO, not 505890.BO)
+        nse = _nse_by_name().get(_name_key(name))
+        url = (f"https://finance.yahoo.com/quote/{quote(nse)}.NS/" if nse
+               else f"https://finance.yahoo.com/lookup/?s={quote(str(name or sym))}")
     else:
         url = f"https://finance.yahoo.com/quote/{quote(sym)}.NS/"
     return Markup(f'<a class="ext" href="{url}" target="_blank" rel="noopener" title="Open on Yahoo Finance">'
