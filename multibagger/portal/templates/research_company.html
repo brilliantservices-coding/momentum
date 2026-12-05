@@ -26,20 +26,6 @@
 {% if memo.valuation %}<p class="small">3-year value: bear {{memo.valuation.bear_3y}} · base {{memo.valuation.base_3y}} · bull {{memo.valuation.bull_3y}} (price {{memo.valuation.current_price}}). {{memo.valuation.method}}</p>{% endif %}
 </div>
 
-<h2>What this research is based on{{ info('evidence_confidence', 'Evidence confidence rises as primary sources are read. Anything marked "not fetched" was never downloaded by our system; "not available" means the PC task looked and found none.') }}</h2>
-<div class="tablewrap"><table class="sources"><tr><th>Source</th><th>Status</th><th>Detail</th></tr>
-<tr><td>Exchange filings{{ info('facts') }}</td><td><span class="pill {{'on' if sources.filings_read else ''}}">{{sources.filings_read}} read</span></td>
-<td class="small">{{sources.filings}} on file{% if sources.latest_filing %} (latest {{sources.latest_filing[:10]}}){% endif %} · {{sources.filings_skipped}} routine or older than 90 days, skipped · {{sources.filings_unread}} still to read</td></tr>
-{% for d in sources.docs %}<tr><td>{{d.label}}</td>
-<td><span class="pill {{'on' if d.state=='read' else 'soft' if d.state in ('waiting','filing') else 'off' if d.state=='unavailable' else ''}}">{{ {'read':'read','waiting':'waiting','unavailable':'not available','filing':'on exchange','not_fetched':'not fetched'}[d.state] }}</span></td>
-<td class="small">{% if d.detail %}{{d.detail}}{% elif sources.request and sources.request.status=='queued' %}requested; the PC task fetches it on its next run{% elif sources.on_list %}on the PC download list, not downloaded yet{% else %}not fetched: only the top 50 stocks (and stocks you request) are on the PC download list{% endif %}</td></tr>{% endfor %}
-</table></div>
-<p class="small">{{sources.docs_read}} company document(s) read{{ info('documents') }}.
-{% if sources.request and sources.request.status=='queued' %}<strong>Documents requested {{sources.request.requested|ist}}</strong>, waiting for the PC task.
-{% elif sources.request %}Last request {{sources.request.finished|ist}}: {{sources.request.result}}.{% endif %}</p>
-<form method="post" action="/stock/{{sym}}/documents" class="row"><button class="primary" title="Puts {{sym}} first on the PC task's download list for its annual report, investor presentation and concall transcript">Fetch documents for {{sym}}</button>
-<span class="small">Then run Fact extraction and the Company analyst on <a href="/stock/{{sym}}">its stages page</a> to use them.</span></form>
-
 {% if memo.bis_scored %}<h2>Business Inflection Score{{ info('bis') }}</h2>
 <div class="tablewrap"><table><tr><th>Component</th><th>Points</th></tr>
 {% for k,w in bis_weights.items() %}<tr><td>{{k|replace('_',' ')|capitalize}}</td><td class="num">{{memo.bis_scored.components.get(k, 0)}} / {{w}}</td></tr>{% endfor %}

@@ -116,7 +116,7 @@ def test_viewers_can_share_views_on_research(portal):
     v = client(VIEWER)
     page = v.get("/research/ALPHA").text
     assert 'class="grid2"' in page and 'class="info"' in page and "Alpha makes cutting tools" in page
-    assert "What do you think about this stock" in page and "not fetched" in page
+    assert "What do you think about this stock" in page and "What this research is based on" not in page
     r = v.post("/research/ALPHA/comment", data={"text": "Margins look cyclical to me."}, follow_redirects=False)
     assert r.status_code == 303
     [c] = store.list("comments")
@@ -146,3 +146,14 @@ def test_document_request_puts_stock_first_on_download_list(portal):
         "ZETA": {"found": [], "not_found": [{"type": "concall", "note": "company does not publish transcripts"}]}}}).encode())
     kinds = {d["kind"]: d for d in pa._sources(store, "ZETA")["docs"]}
     assert kinds["concall"]["state"] == "unavailable" and "transcripts" in kinds["concall"]["detail"]
+    store.set("fundamentals", "ZETA", {"name": "Zeta", "mcap": 900})
+    assert "not available from the company: concall transcript" in client(ADMIN).get("/stock/ZETA").text
+
+
+def test_yahoo_links_and_info_icons():
+    import portal.app as pa
+    assert "quote/ALPHA.NS/" in pa.stock_link("ALPHA", "Alpha Ltd")
+    link = pa.stock_link("505890", "Kennametal India")
+    assert ".BO" not in link and "lookup/?s=Kennametal%20India" in link
+    icon = pa.info("bis")
+    assert "<svg" in icon and "data-tip=" in icon and ">i<" not in icon

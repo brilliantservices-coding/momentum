@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}Multibagger control{% endblock %}</title><link rel="stylesheet" href="/static/style.css"></head>
+<title>{% block title %}Multibagger control{% endblock %}</title><link rel="stylesheet" href="/static/style.css?v={{asset_v}}"></head>
 <body><header><div class="wrap top"><div class="brand">Multibagger<small>agents · India</small></div>
 <nav>{% set first = [("/","Overview"),("/funnel","Funnel")] if can_act else [("/","Funnel"),("/overview","Overview")] %}{% for href,label in first + [("/candidates","Watchlist"),("/alerts","Red flags"),("/filings","Filings"),("/research","Research"),("/approvals","Approvals"),("/data","Data"),("/costs","Costs"),("/settings","Settings")] + ([("/viewers","Viewers")] if can_act else []) %}
 <a href="{{href}}" class="{{'on' if nav==href or (href!='/' and nav.startswith(href)) or (not can_act and href=='/' and nav.startswith('/funnel')) }}">{{label}}</a>{% endfor %}</nav>
@@ -10,6 +10,29 @@
 {% block body %}{% endblock %}
 <p class="small" style="margin-top:40px">Educational research tool, not financial advice. Agents propose; you decide and place every order yourself.</p>
 </main>
+<div id="tip" role="tooltip" hidden></div>
+<script>
+// Info icons: one floating tooltip, positioned on screen so tables and cards never clip it.
+(function () {
+  const tip = document.getElementById('tip');
+  let cur = null;
+  function show(el) {
+    cur = el; tip.textContent = el.dataset.tip; tip.hidden = false;
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    let left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    let top = r.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 8);
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+  function hide() { cur = null; tip.hidden = true; }
+  document.addEventListener('mouseover', e => { const el = e.target.closest('.info'); if (el) show(el); else if (cur && !tip.contains(e.target)) hide(); });
+  document.addEventListener('focusin', e => { const el = e.target.closest('.info'); if (el) show(el); });
+  document.addEventListener('focusout', e => { if (e.target.closest('.info')) hide(); });
+  document.addEventListener('click', e => { const el = e.target.closest('.info'); if (el) { e.preventDefault(); cur === el ? hide() : show(el); } else hide(); });
+  window.addEventListener('scroll', hide, {passive: true});
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+})();
+</script>
 {% if not can_act %}<script>
 // Read-only viewer: every action control is greyed out (the server refuses the actions too).
 window.mbLock = function (root) {
