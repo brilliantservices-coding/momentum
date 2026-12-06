@@ -733,8 +733,10 @@ def _ideas(store=None) -> dict:
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas(request: Request, view: str = "", lane: str = ""):
     data = dict(_ideas())
-    if lane in ("compounder", "inflection", "both"):
-        data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") == lane]
+    if lane in ("compounder", "inflection"):  # a stock in both lanes shows under each
+        data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") in (lane, "both")]
+    else:
+        lane = ""
     changes = cached("changes", _changes_build)
     return render(request, "ideas.html", nav="/ideas", view="cards" if view == "cards" else "table", lane=lane,
                   changes=changes[:6], n_changes=len(changes), **data)
