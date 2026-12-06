@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>What changed</h1>
+<p class="sub">The last three weeks, newest first: new and dropped ideas, score moves of 3 points or more, red flags and material filings for watchlist stocks (routine notices are left out), and the latest screen.</p>
+<div class="row" style="margin-bottom:12px"><a class="chip{{ ' on' if not kind }}" href="/changes">All</a>{% for k in kinds %}<a class="chip{{ ' on' if kind==k }}" href="/changes?kind={{k|urlencode}}">{{k}}</a>{% endfor %}</div>
+{% if rows %}<div class="tablewrap"><table><tr><th>Date</th><th>What</th><th>Company</th><th>Detail</th></tr>
+{% for c in rows %}<tr><td class="small nowrap">{{c.at|ist('%d %b')}}</td><td><span class="kind k{{c.tone}}">{{c.kind}}</span></td>
+<td class="nowrap">{% if c.symbol %}{{ stock_name(c.symbol, c.name) }}{% endif %}</td>
+<td>{{c.text}}{% if c.link %} <a class="small" href="{{c.link}}" target="_blank" rel="noopener">document ↗</a>{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<div class="card empty">Nothing changed in the last three weeks.</div>{% endif %}
+{% endblock %}

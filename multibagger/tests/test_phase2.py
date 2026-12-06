@@ -166,7 +166,7 @@ def test_portal_phase2(env, monkeypatch):
     store.set("redteam", "ALPHA", {"bear_case": "Bear text", "score_before": 89, "score_after": 80})
     assert "ALPHA" in c.get("/research").text
     page = c.get("/research/alpha").text
-    assert "Thesis text" in page and "Bear text" in page and "fund:financial" in page
+    assert "Thesis text" in page and "Bear text" in page and "the numbers (financial)" in page
     store.set("proposals", "p1", {"symbol": "ALPHA", "action": "buy starter", "status": "pending", "tier": "A",
                                   "score": 80, "size_pct": 4, "created": "2026-11-07"})
     c.post("/approvals/p1", data={"decision": "approved"})

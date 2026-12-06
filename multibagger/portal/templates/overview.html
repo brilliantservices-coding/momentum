@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block body %}
-<h1>Overview</h1><p class="sub">What the agents found, what they're doing, and what this month has cost.</p>
+<h1>Overview</h1><p class="sub">Running the system: what needs you, the pipeline, data and costs. {% if can_act %}<a href="/view-as/viewer">See the site as a viewer →</a>{% endif %}</p>
+{% if needs %}<div class="card needs"><h3>Needs you</h3><ul>{% for href, text in needs %}<li><a href="{{href}}">{{text}}</a></li>{% endfor %}</ul></div>{% endif %}
 <div class="grid">
-<a class="card stat" href="/candidates" style="text-decoration:none;color:inherit"><div class="n">{{stats.candidates}}</div><div class="l">Pass 1 survivors</div></a>
+<a class="card stat" href="/screens?watch=1" style="text-decoration:none;color:inherit"><div class="n">{{stats.candidates}}</div><div class="l">Pass 1 survivors</div></a>
 <a class="card stat" href="/alerts" style="text-decoration:none;color:inherit"><div class="n" style="color:var(--bad)">{{stats.hard_alerts}}</div><div class="l">Open hard red flags</div></a>
 <a class="card stat" href="/alerts" style="text-decoration:none;color:inherit"><div class="n">{{stats.soft_alerts}}</div><div class="l">Open soft flags</div></a>
 <a class="card stat" href="/filings" style="text-decoration:none;color:inherit"><div class="n">{{stats.filings_7d}}</div><div class="l">Filings ingested (7 days)</div></a>
@@ -14,7 +15,7 @@
 {% include "_freshness.html" %}
 <h2>Funnel</h2>
 <div class="card"><div class="meta" style="flex-wrap:wrap">{% for st in stages %}<span><strong style="color:var(--ink)">{{ '{:,}'.format(st.n) }}</strong> {{st.name}}</span>{{ '<span>→</span>'|safe if not loop.last }}{% endfor %}</div>
-<p class="small" style="margin:6px 0 0"><a href="/funnel">See every company, the factors for and against it, and where it stopped →</a></p></div>
+<p class="small" style="margin:6px 0 0"><a href="/screens">See every company, the factors for and against it, and where it stopped →</a></p></div>
 <h2>Pipeline</h2>
 <div id="pipeflash" class="flash" hidden></div>
 <div id="pipeline">{% include "_pipeline.html" %}</div>

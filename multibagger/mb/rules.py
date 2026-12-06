@@ -224,6 +224,18 @@ def is_financial(m: dict) -> bool:
     return any(w in text for w in FINANCIAL_WORDS)
 
 
+# Businesses where 3 years of profit with little operating cash is normal (customer advances and work in progress
+# at shipyards and defence suppliers, land and inventory at developers, cash held in subsidiaries at holding
+# companies and conglomerates): the profit-without-cash flag is soft for them instead of an automatic reject.
+CASH_LAG_WORDS = ("real estate", "realty", "property", "properties", "residential", "commercial construction",
+                  "shipbuild", "shipyard", "ship building", "defence", "defense", "aerospace", "diversified", "conglomerate", "holding")
+
+
+def cash_lag_business(m: dict) -> bool:
+    text = f"{m.get('sector') or ''} {m.get('industry') or ''}".lower()
+    return any(w in text for w in CASH_LAG_WORDS)
+
+
 def structured_flags(m: dict) -> list[dict]:
     """Red flags detectable from the fundamentals export. Each: {rule, severity, detail}."""
     flags = []
@@ -236,8 +248,10 @@ def structured_flags(m: dict) -> list[dict]:
                       "detail": f"Pledge up from {g('pledge_prev'):.1f}% to {g('pledge'):.1f}%"})
     if g("cfo_3y") is not None and (g("profit_3y") or 0) > 0 and g("cfo_3y") <= 0.1 * g("profit_3y") \
             and not is_financial(m):
-        flags.append({"rule": "profit_without_cash", "severity": "hard",
-                      "detail": f"3y operating cash flow {g('cfo_3y'):.0f} vs 3y profit {g('profit_3y'):.0f}"})
+        lag = cash_lag_business(m)
+        flags.append({"rule": "profit_without_cash", "severity": "soft" if lag else "hard",
+                      "detail": f"3y operating cash flow {g('cfo_3y'):.0f} vs 3y profit {g('profit_3y'):.0f}"
+                                + (" (normal for this kind of business, so soft)" if lag else "")})
     if g("contingent_liabilities") is not None and g("net_worth") and g("contingent_liabilities") > 0.25 * g("net_worth"):
         flags.append({"rule": "contingent_liabilities", "severity": "soft",
                       "detail": f"Contingent liabilities {g('contingent_liabilities'):.0f} > 25% of net worth {g('net_worth'):.0f}"})
