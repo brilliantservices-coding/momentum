@@ -49,13 +49,15 @@ def _nse_by_name() -> dict:
     """Company name -> NSE symbol from the universe list (cached 1 h), to link BSE-coded stocks to their NSE quote."""
     import time
     if time.time() - _nse_cache["at"] > 3600:
-        try:
+        def build():
             m = {}
-            for u in get_store().list("universe"):
+            for u in get_store().list("universe", fields=("name",)):
                 k = _name_key(u.get("name"))
                 if k and not str(u["id"]).isdigit():
                     m.setdefault(k, u["id"])
-            _nse_cache.update(at=time.time(), map=m)
+            return m
+        try:
+            _nse_cache.update(at=time.time(), map=cached("nse_map", build, 3600))
         except Exception:
             _nse_cache.update(at=time.time(), map={})
     return _nse_cache["map"]
@@ -168,41 +170,67 @@ _refreshing: set = set()
 CACHE_SECONDS = int(os.getenv("MB_PAGE_CACHE_SECONDS", "300"))
 # Small page summaries also kept in Firestore, so a fresh Cloud Run instance (the portal scales to zero) shows
 # the last copy at once instead of re-reading whole collections while the visitor waits.
-PERSISTED = ("ideas", "changes", "funnel_summary")
+PERSISTED = ("ideas", "changes", "funnel_summary", "nse_map", "ready")
+# Built from the clock as well as the data (stages fall due), so these are rebuilt on their TTL regardless.
+TIME_BOUND = ("ready",)
 SNAPSHOT_COLL = "page_cache"
+DIRTY_DOC = "_dirty"
+_stamp: dict = {"checked": 0.0, "value": ""}
 
 
 def _snapshot_load(key: str):
     try:
         doc = get_store().get(SNAPSHOT_COLL, key) or {}
         if doc.get("json"):
-            return [float(doc.get("ts") or 0), json.loads(doc["json"])]
+            return [float(doc.get("ts") or 0), json.loads(doc["json"]), doc.get("at") or ""]
     except Exception:
         pass
     return None
 
 
-def _snapshot_save(key: str, ts: float, val) -> None:
+def _snapshot_save(key: str, ts: float, val, at: str) -> None:
     try:
         raw = json.dumps(val, default=str)
         if len(raw) < 900_000:  # Firestore documents are capped at 1 MiB
-            get_store().set(SNAPSHOT_COLL, key, {"ts": ts, "json": raw, "at": now_iso()})
+            get_store().set(SNAPSHOT_COLL, key, {"ts": ts, "json": raw, "at": at})
     except Exception:
         pass
 
 
+def _data_stamp() -> str:
+    """When the data behind the pages last changed: the latest stage start or finish, or owner action. Read at
+    most once a minute (two small reads)."""
+    import time
+    if time.time() - _stamp["checked"] < 60:
+        return _stamp["value"]
+    try:
+        store = get_store()
+        marks = [(store.get(SNAPSHOT_COLL, DIRTY_DOC) or {}).get("at") or ""]
+        for a in store.get_many("agents", [a["id"] for a in load_agents()]).values():
+            marks += [a.get("last_finished") or "", a.get("last_started") or ""]
+        _stamp.update(checked=time.time(), value=max(str(m) for m in marks))
+    except Exception:
+        _stamp["checked"] = time.time()
+    return _stamp["value"]
+
+
 def _compute(key: str, fn):
     import time
+    at = now_iso()
     val = fn()
     ts = time.time()
-    _cache[key] = [ts, val]
+    _cache[key] = [ts, val, at]
     if key in PERSISTED:
-        _snapshot_save(key, ts, val)
+        _snapshot_save(key, ts, val, at)
     return val
 
 
+REFRESH_DELAY = 2.0  # seconds: let the current page go out before rebuilding
+
+
 def _refresh_later(key: str, fn) -> None:
-    """Rebuild in a background thread; visitors keep getting the previous copy until it is ready."""
+    """Rebuild in a background thread, started after the current page has gone out so it doesn't slow it down;
+    visitors keep getting the previous copy until the new one is ready."""
     import threading
     if key in _refreshing:
         return
@@ -215,13 +243,16 @@ def _refresh_later(key: str, fn) -> None:
             pass
         finally:
             _refreshing.discard(key)
-    threading.Thread(target=work, daemon=True).start()
+    t = threading.Timer(REFRESH_DELAY, work)
+    t.daemon = True
+    t.start()
 
 
 def cached(key: str, fn, ttl: int | None = None):
-    """Heavy page data (whole-collection reads) is served from memory on Cloud Run. Once older than the TTL, or
-    after any owner action, the old copy is still served while a fresh one is built in the background, so no
-    visitor waits for the rebuild. Off for the local backend and tests, where data changes between requests."""
+    """Heavy page data (whole-collection reads) is served from memory, or on a fresh instance from its saved
+    copy. A copy is rebuilt only when the data changed since it was made (a stage started or finished, or an
+    owner acted), and even then the old copy is served while the new one is built in the background, so no
+    visitor waits. Off for the local backend and tests, where data changes between requests."""
     import time
     if settings.backend != "gcp" or not CACHE_SECONDS:
         return fn()
@@ -229,11 +260,15 @@ def cached(key: str, fn, ttl: int | None = None):
     if hit is None and key in PERSISTED:
         hit = _snapshot_load(key)
         if hit:
+            hit[0] = 0.0  # check it against the data once
             _cache[key] = hit
     if hit is None:
         return _compute(key, fn)
     if time.time() - hit[0] >= (ttl or CACHE_SECONDS):
-        _refresh_later(key, fn)
+        if key in TIME_BOUND or hit[2] < _data_stamp():
+            _refresh_later(key, fn)
+        else:
+            hit[0] = time.time()  # nothing changed since it was built: still good
     return hit[1]
 
 
@@ -244,10 +279,36 @@ def peek_cache(key: str):
 
 
 def mark_stale() -> None:
-    """An owner action may change what pages show: rebuild on the next visit (the old copy is served meanwhile)."""
+    """An owner action may change what pages show: rebuild on the next visit (the old copy is served meanwhile),
+    on every instance."""
     _cache.pop("ready", None)  # stage readiness drives the Run buttons: rebuild it now
+    at = now_iso()
     for v in _cache.values():
-        v[0] = 0.0
+        v[0], v[2] = 0.0, ""
+    _stamp.update(checked=0.0)
+    try:
+        get_store().set(SNAPSHOT_COLL, DIRTY_DOC, {"at": at})
+    except Exception:
+        pass
+
+
+@app.on_event("startup")
+def _warm_on_start() -> None:
+    try:
+        warm_cache()
+    except Exception:
+        pass
+
+
+def warm_cache() -> None:
+    """Load the saved copies into memory when an instance starts, before the first visitor arrives."""
+    if settings.backend != "gcp" or not CACHE_SECONDS:
+        return
+    for key in PERSISTED:
+        hit = _snapshot_load(key)
+        if hit:
+            hit[0] = 0.0
+            _cache.setdefault(key, hit)
 
 
 def info(key: str, text: str | None = None):
@@ -672,8 +733,10 @@ def _ideas(store=None) -> dict:
 @app.get("/ideas", response_class=HTMLResponse)
 def ideas(request: Request, view: str = "", lane: str = ""):
     data = dict(_ideas())
-    if lane in ("compounder", "inflection", "both"):
-        data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") == lane]
+    if lane in ("compounder", "inflection"):  # a stock in both lanes shows under each
+        data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") in (lane, "both")]
+    else:
+        lane = ""
     changes = cached("changes", _changes_build)
     return render(request, "ideas.html", nav="/ideas", view="cards" if view == "cards" else "table", lane=lane,
                   changes=changes[:6], n_changes=len(changes), **data)

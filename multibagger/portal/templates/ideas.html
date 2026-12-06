@@ -6,7 +6,7 @@
 
 <div class="toolbar" id="ideas">
 <h2 style="margin:0">Current ideas{{ info('tier') }}</h2>
-<div class="row">{% for v,l in [("","All lanes"),("compounder","Compounder"),("inflection","Inflection"),("both","Both lanes")] %}<a class="chip{{ ' on' if lane==v }}" href="/ideas?lane={{v}}{{ '&view=cards' if view=='cards' }}">{{l}}</a>{% endfor %}
+<div class="row">{% for v,l in [("","All lanes"),("compounder","Compounder"),("inflection","Inflection")] %}<a class="chip{{ ' on' if lane==v }}" href="/ideas?lane={{v}}{{ '&view=cards' if view=='cards' }}">{{l}}</a>{% endfor %}
 <span class="seg"><a class="{{ 'on' if view=='table' }}" href="/ideas?lane={{lane}}">Table</a><a class="{{ 'on' if view=='cards' }}" href="/ideas?view=cards&lane={{lane}}">Cards</a></span></div>
 </div>
 

@@ -18,6 +18,8 @@ def test_cache_serves_old_copy_while_rebuilding(env, monkeypatch):
     import portal.app as pa
     monkeypatch.setattr(pa, "settings", dataclasses.replace(pa.settings, backend="gcp"))
     monkeypatch.setattr(pa, "_cache", {})
+    monkeypatch.setattr(pa, "REFRESH_DELAY", 0)
+    monkeypatch.setattr(pa, "_stamp", {"checked": 0.0, "value": ""})
     calls = []
 
     def build():
@@ -36,6 +38,23 @@ def test_cache_serves_old_copy_while_rebuilding(env, monkeypatch):
             break
         time.sleep(0.02)
     assert pa.peek_cache("ideas") == {"n": 2} and pa.cached("ideas", build) == {"n": 2}
+    # past the TTL with no new data: kept, not rebuilt
+    pa._cache["ideas"][0] = 0.0
+    pa._stamp["checked"] = 0.0
+    assert pa.cached("ideas", build) == {"n": 2}
+    time.sleep(0.1)
+    assert len(calls) == 2
+    # a stage finished since: rebuilt in the background
+    store, _ = env
+    store.set("agents", "analyst", {"last_finished": "2999-01-01T00:00:00+00:00"})
+    pa._cache["ideas"][0] = 0.0
+    pa._stamp["checked"] = 0.0
+    pa.cached("ideas", build)
+    for _ in range(50):
+        if len(calls) == 3:
+            break
+        time.sleep(0.02)
+    assert len(calls) == 3
 
 
 def test_long_lists_are_paged(env):
