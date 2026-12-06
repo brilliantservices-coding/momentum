@@ -180,3 +180,15 @@ ul.srcs{list-style:none;padding:0;margin:0}ul.srcs li{padding:4px 0;border-top:1
 h3.good{color:var(--good)}h3.bad{color:var(--bad)}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.verdict{grid-template-columns:1fr 1fr}.cols2{grid-template-columns:1fr}}
 @media (max-width:520px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.fams details.fam summary{grid-template-columns:1fr 70px}.fams .fbar{grid-column:1/-1;grid-row:2}}
+/* click feedback */
+button:active:not([disabled]),.btn:active,.chip:active,.kpi:active,.seg a:active{transform:translateY(1px);filter:brightness(.92)}
+button.busy,button[aria-busy=true]{opacity:.75;cursor:progress}
+.spin{display:inline-block;width:.9em;height:.9em;margin:0 6px -2px 0;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:mbspin .7s linear infinite}
+@keyframes mbspin{to{transform:rotate(360deg)}}
+#loadbar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--accent);z-index:1000;opacity:0;pointer-events:none}
+#loadbar.on{opacity:1;animation:mbload 8s cubic-bezier(.1,.7,.2,1) forwards}
+#loadbar.on.done{animation:none;width:100%;transition:width .2s,opacity .3s .1s;opacity:0}
+@keyframes mbload{0%{width:0}10%{width:35%}50%{width:70%}100%{width:92%}}
+a.busy{cursor:progress}
+body:has(#loadbar.on:not(.done)){cursor:progress}
+@media (prefers-reduced-motion:reduce){#loadbar.on{animation:none;width:60%}.spin{animation-duration:2s}}

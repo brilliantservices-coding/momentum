@@ -164,21 +164,90 @@ def cite(text) -> str:
 templates.env.filters["cite"] = cite
 
 _cache: dict = {}
+_refreshing: set = set()
 CACHE_SECONDS = int(os.getenv("MB_PAGE_CACHE_SECONDS", "300"))
+# Small page summaries also kept in Firestore, so a fresh Cloud Run instance (the portal scales to zero) shows
+# the last copy at once instead of re-reading whole collections while the visitor waits.
+PERSISTED = ("ideas", "changes", "funnel_summary")
+SNAPSHOT_COLL = "page_cache"
+
+
+def _snapshot_load(key: str):
+    try:
+        doc = get_store().get(SNAPSHOT_COLL, key) or {}
+        if doc.get("json"):
+            return [float(doc.get("ts") or 0), json.loads(doc["json"])]
+    except Exception:
+        pass
+    return None
+
+
+def _snapshot_save(key: str, ts: float, val) -> None:
+    try:
+        raw = json.dumps(val, default=str)
+        if len(raw) < 900_000:  # Firestore documents are capped at 1 MiB
+            get_store().set(SNAPSHOT_COLL, key, {"ts": ts, "json": raw, "at": now_iso()})
+    except Exception:
+        pass
+
+
+def _compute(key: str, fn):
+    import time
+    val = fn()
+    ts = time.time()
+    _cache[key] = [ts, val]
+    if key in PERSISTED:
+        _snapshot_save(key, ts, val)
+    return val
+
+
+def _refresh_later(key: str, fn) -> None:
+    """Rebuild in a background thread; visitors keep getting the previous copy until it is ready."""
+    import threading
+    if key in _refreshing:
+        return
+    _refreshing.add(key)
+
+    def work():
+        try:
+            _compute(key, fn)
+        except Exception:
+            pass
+        finally:
+            _refreshing.discard(key)
+    threading.Thread(target=work, daemon=True).start()
 
 
 def cached(key: str, fn, ttl: int | None = None):
-    """Heavy page data (whole-collection reads) is kept for a few minutes on Cloud Run; any owner action clears it.
-    Off for the local backend and tests, where data changes between requests."""
+    """Heavy page data (whole-collection reads) is served from memory on Cloud Run. Once older than the TTL, or
+    after any owner action, the old copy is still served while a fresh one is built in the background, so no
+    visitor waits for the rebuild. Off for the local backend and tests, where data changes between requests."""
     import time
     if settings.backend != "gcp" or not CACHE_SECONDS:
         return fn()
     hit = _cache.get(key)
-    if hit and time.time() - hit[0] < (ttl or CACHE_SECONDS):
-        return hit[1]
-    val = fn()
-    _cache[key] = (time.time(), val)
-    return val
+    if hit is None and key in PERSISTED:
+        hit = _snapshot_load(key)
+        if hit:
+            _cache[key] = hit
+    if hit is None:
+        return _compute(key, fn)
+    if time.time() - hit[0] >= (ttl or CACHE_SECONDS):
+        _refresh_later(key, fn)
+    return hit[1]
+
+
+def peek_cache(key: str):
+    """The cached value if there is one (fresh or not), without building it."""
+    hit = _cache.get(key)
+    return hit[1] if hit else None
+
+
+def mark_stale() -> None:
+    """An owner action may change what pages show: rebuild on the next visit (the old copy is served meanwhile)."""
+    _cache.pop("ready", None)  # stage readiness drives the Run buttons: rebuild it now
+    for v in _cache.values():
+        v[0] = 0.0
 
 
 def info(key: str, text: str | None = None):
@@ -291,7 +360,7 @@ async def guard(request: Request, call_next):
             request.state.as_viewer = True
         request.state.role = role
         if role == "admin" and request.method == "POST":
-            _cache.clear()  # an owner action may change what pages show
+            mark_stale()  # an owner action may change what pages show
         if role != "admin" and request.method not in ("GET", "HEAD", "OPTIONS") and not VIEWER_POSTS.match(path):
             # read-only viewers: every action is refused here, whatever page or script sent it
             text = NOT_ALLOWED if path.startswith(("/agents/", "/pipeline/", "/stock/")) else NOT_ALLOWED_CHANGE
@@ -327,8 +396,11 @@ _stale = control.is_stale
 def _agents_with_state():
     store = get_store()
     out = []
-    for a in load_agents():
-        st = store.get("agents", a["id"]) or {}
+    agents = load_agents()
+    states = store.get_many("agents", [a["id"] for a in agents])  # one round trip, not one per agent
+    for a in agents:
+        st = dict(states.get(a["id"]) or {})
+        st.pop("id", None)
         row = {**a, **st, "enabled": st.get("enabled", a.get("default_enabled", True))}
         if row.get("last_status") == "running" and _stale(row.get("last_started"), a.get("timeout")):
             row["last_status"] = "stopped"
@@ -357,62 +429,65 @@ def _funnel():
     return cached("funnel", _funnel_build)
 
 
+STAGE_NAMES = ["Screened (fundamentals loaded)", "Gates: market cap, liquidity, early rejects",
+               "Enough data (4+ rules known, or an inflection)", "Pass 1: Compounder or Inflection lane",
+               "No open hard red flag: watchlist", "Full analysis by the AI analyst",
+               "Conviction 52+ (tier A, B or C after the v2 gates)", "Cleared the red team", "Proposed for purchase",
+               "Approved by you / held"]
+
+
+def _funnel_row(c: dict, s: dict | None, proposed: bool, held: bool, band) -> dict:
+    """How far one screened company got and why it stopped there. band "?" means the analyst bands are unknown."""
+    gates = c.get("gates") or {}
+    known = c.get("known") or 0
+    lanes = c.get("lanes") or {}
+    inflection = bool(lanes.get("inflection"))
+    p1 = c.get("pass1_passed", c.get("passed") or bool(c.get("blocked_by")))
+    checks = [True, all(v is not False for v in gates.values()), known >= 4 or inflection,
+              bool(p1), c.get("passed") and not c.get("blocked_by")]
+    full = bool(s) and s.get("depth") != "triage"
+    checks += [full, full and s.get("tier") in ("A", "B", "C"),
+               bool(s) and s.get("tier") in ("A", "B", "C") and not s.get("redteam_needed"),
+               proposed or held, held]
+    reached = 0
+    for ok in checks:
+        if not ok:
+            break
+        reached += 1
+    if reached == len(checks):
+        why = "held"
+    elif reached < 5:
+        why = "; ".join(pass1_reasons(c)) or "did not pass"
+    else:
+        not_yet = ("quick triage only" + (f" (scored {s.get('triage_score')})" if s else " (not yet)") if band == "light"
+                   else "not analysed: below the analyst's deep and triage counts" if band == "tail"
+                   else "on the watchlist, waiting for the analyst" if band == "?"
+                   else "not health-qualified for the analyst" if band is None
+                   else "in the analyst's deep band, not analysed yet")
+        why = [not_yet, f"score {s and s.get('score')} below 52",
+               "waiting for the red team", "no ticket yet (portfolio agent)", "ticket awaiting your decision"][reached - 5]
+    early = [gates.get(k) for k in EARLY_REJECTS]
+    early_ok = False if False in early else (True if True in early else None)
+    return {**c, "reached": reached, "early_ok": early_ok, "stage": STAGE_NAMES[reached - 1], "why": why,
+            "score": s and s.get("score"), "tier": s and s.get("tier"), "band": None if band == "?" else band}
+
+
 def _funnel_build():
     """Every screened company, the furthest stage it reached and why it stopped there."""
     store = get_store()
-    universe = len(store.list("universe"))
+    universe = len(store.list("universe", fields=()))
     cands = store.list("candidates")
     scores = {s["id"]: s for s in store.list("scores")}
-    proposals = {}
-    for p in store.list("proposals"):
-        if p.get("action") == "buy starter":
-            proposals.setdefault(p.get("symbol"), p)
+    proposals = {p.get("symbol") for p in store.list("proposals", fields=("symbol", "action"))
+                 if p.get("action") == "buy starter"}
     held = {h["id"] for h in store.list("holdings")}
     from mb.agents._context import analyst_bands
     bands = analyst_bands(store, scores=scores)
-    stage_names = ["Screened (fundamentals loaded)", "Gates: market cap, liquidity, early rejects", "Enough data (4+ rules known, or an inflection)",
-                   "Pass 1: Compounder or Inflection lane", "No open hard red flag: watchlist", "Full analysis by the AI analyst",
-                   "Conviction 52+ (tier A, B or C after the v2 gates)", "Cleared the red team", "Proposed for purchase",
-                   "Approved by you / held"]
-    rows = []
-    for c in cands:
-        sym, gates = c["id"], c.get("gates") or {}
-        known = c.get("known") or 0
-        lanes = c.get("lanes") or {}
-        inflection = bool(lanes.get("inflection"))
-        p1 = c.get("pass1_passed", c.get("passed") or bool(c.get("blocked_by")))
-        checks = [True, all(v is not False for v in gates.values()), known >= 4 or inflection,
-                  bool(p1), c.get("passed") and not c.get("blocked_by")]
-        s = scores.get(sym)
-        full = bool(s) and s.get("depth") != "triage"
-        checks += [full, full and s.get("tier") in ("A", "B", "C"),
-                   bool(s) and s.get("tier") in ("A", "B", "C") and not s.get("redteam_needed"),
-                   sym in proposals or sym in held, sym in held]
-        reached = 0
-        for ok in checks:
-            if not ok:
-                break
-            reached += 1
-        if reached == len(checks):
-            why = "held"
-        elif reached < 5:
-            why = "; ".join(pass1_reasons(c)) or "did not pass"
-        else:
-            band = (bands.get(sym) or {}).get("band")
-            not_yet = ("quick triage only" + (f" (scored {s.get('triage_score')})" if s else " (not yet)") if band == "light"
-                       else "not analysed: below the analyst's deep and triage counts" if band == "tail"
-                       else "not health-qualified for the analyst" if band is None
-                       else "in the analyst's deep band, not analysed yet")
-            why = [not_yet, f"score {s and s.get('score')} below 52",
-                   "waiting for the red team", "no ticket yet (portfolio agent)", "ticket awaiting your decision"][reached - 5]
-        early = [gates.get(k) for k in EARLY_REJECTS]
-        early_ok = False if False in early else (True if True in early else None)
-        rows.append({**c, "reached": reached, "early_ok": early_ok, "stage": stage_names[reached - 1], "why": why,
-                     "score": s and s.get("score"), "tier": s and s.get("tier"),
-                     "band": (bands.get(sym) or {}).get("band")})
-    counts = [sum(1 for r in rows if r["reached"] > i) for i in range(len(stage_names))]
+    rows = [_funnel_row(c, scores.get(c["id"]), c["id"] in proposals, c["id"] in held,
+                        (bands.get(c["id"]) or {}).get("band")) for c in cands]
+    counts = [sum(1 for r in rows if r["reached"] > i) for i in range(len(STAGE_NAMES))]
     stages = [{"name": "NSE universe", "n": universe}] + [{"name": n, "n": counts[i], "idx": i + 1}
-                                                          for i, n in enumerate(stage_names)]
+                                                          for i, n in enumerate(STAGE_NAMES)]
     factors = []
     for k, label in {**GATE_LABELS, **RULE_LABELS}.items():
         vals = [(c.get("gates") or {}).get(k) if k in GATE_LABELS else (c.get("rules") or {}).get(k) for c in cands]
@@ -420,6 +495,14 @@ def _funnel_build():
                         "fail": sum(v is False for v in vals), "unknown": sum(v is None for v in vals)})
     rows.sort(key=lambda r: (-r["reached"], -(r.get("met") or 0), r["id"]))
     return stages, factors, rows
+
+
+def _funnel_summary() -> dict:
+    """Stage counts and factor totals only: small enough to keep for cold starts."""
+    def build():
+        stages, factors, _ = _funnel()
+        return {"stages": stages, "factors": factors}
+    return cached("funnel_summary", build)
 
 
 def _month_cost():
@@ -472,9 +555,9 @@ def _short(text, n=170) -> str:
 
 def _funnel_line(store, cands=None, scores=None, n_ideas=None) -> list:
     """The same five counts everywhere (Ideas, Screens): universe, screened, watchlist, analysed, ideas."""
-    cands = cands if cands is not None else {c["id"]: c for c in store.list("candidates")}
-    scores = scores if scores is not None else {s["id"]: s for s in store.list("scores")}
-    universe = {u["id"] for u in store.list("universe")}
+    cands = cands if cands is not None else {c["id"]: c for c in store.list("candidates", fields=CAND_FIELDS)}
+    scores = scores if scores is not None else {s["id"]: s for s in store.list("scores", fields=SCORE_FIELDS)}
+    universe = {u["id"] for u in store.list("universe", fields=())}
     nse_screened = sum(1 for k in cands if k in universe) if universe else len(cands)
     from mb import idealog
     return [("NSE companies", len(universe)), ("screened", nse_screened),
@@ -483,14 +566,23 @@ def _funnel_line(store, cands=None, scores=None, n_ideas=None) -> list:
             ("ideas", n_ideas if n_ideas is not None else sum(1 for s in scores.values() if idealog.is_idea(s)))]
 
 
+# Only the fields the summary pages use, so whole-collection reads stay small.
+CAND_FIELDS = ("name", "passed", "blocked_by", "lane", "industry", "mcap")
+SCORE_FIELDS = ("name", "tier", "depth", "score", "previous_score", "bis", "base_multiple", "evidence_confidence",
+                "redteam_needed", "analysed", "written")
+
+
 def _ideas_build() -> dict:
     """The short version of everything: the analysed ideas worth reading, what changed lately, and the funnel."""
     store = get_store()
-    scores = {s["id"]: s for s in store.list("scores")}
-    memos = {m["id"]: m for m in store.list("memos")}
-    cands = {c["id"]: c for c in store.list("candidates")}
+    scores = {s["id"]: s for s in store.list("scores", fields=SCORE_FIELDS)}
+    cands = {c["id"]: c for c in store.list("candidates", fields=CAND_FIELDS)}
     held = {h["id"] for h in store.list("holdings")}
-    since = {r.get("symbol"): r.get("since") for r in store.list("idea_log") if not r.get("dropped")}
+    since = {r.get("symbol"): r.get("since") for r in store.list("idea_log", fields=("symbol", "since", "dropped"))
+             if not r.get("dropped")}
+    picked = [sym for sym, sc in scores.items() if sc.get("tier") in TIER_ORDER and sc.get("depth") != "triage"]
+    memos = store.get_many("memos", picked)  # only the ideas' memos, in one round trip
+    redteamed = {r["id"] for r in store.list("redteam", fields=())}
     rows = []
     for sym, sc in scores.items():
         if sc.get("tier") not in TIER_ORDER or sc.get("depth") == "triage":
@@ -509,14 +601,17 @@ def _ideas_build() -> dict:
                      "industry": c.get("industry"), "mcap": c.get("mcap"), "thesis": _short(thesis),
                      "about": _short(m.get("company_primer"), 220), "risk": _short((m.get("key_risks") or [None])[0], 140),
                      "watch": _short(watch, 140), "since": since.get(sym),
-                     "redteam": "waiting" if sc.get("redteam_needed") else ("done" if store.get("redteam", sym) else None),
+                     "redteam": "waiting" if sc.get("redteam_needed") else ("done" if sym in redteamed else None),
                      "written": m.get("written") or sc.get("analysed")})
     rows.sort(key=lambda r: (TIER_ORDER[r["tier"]], -(r["score"] or 0)))
     ideas = [r for r in rows if r["base"] is None or r["base"] >= PRICE_AHEAD]
     ahead = [r for r in rows if r["base"] is not None and r["base"] < PRICE_AHEAD]
-    screens = sorted(store.list("screens"), key=lambda x: x.get("date") or "", reverse=True)
+    screens = store.list("screens", order_by="date", limit=1)
     return {"ideas": ideas, "ahead": ahead, "funnel_line": _funnel_line(store, cands, scores, len(rows)),
-            "screen": screens[0] if screens else None}
+            "screen": {"date": screens[0].get("date")} if screens else None}
+
+
+CHANGES_MAX = 400  # newest first; older items in the window are dropped
 
 
 def _changes_build(days: int = 21) -> list:
@@ -524,10 +619,9 @@ def _changes_build(days: int = 21) -> list:
     for watchlist stocks, and the latest screen's additions and removals."""
     store = get_store()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
-    names = {}
-    for c in store.list("candidates"):
-        names[c["id"]] = c.get("name")
-    watch = {c["id"] for c in store.list("candidates", where=[("passed", "==", True)])}
+    cands = store.list("candidates", fields=("name", "passed"))
+    names = {c["id"]: c.get("name") for c in cands}
+    watch = {c["id"] for c in cands if c.get("passed")}
     out = []
     for r in store.list("idea_log"):
         sym = r.get("symbol")
@@ -538,7 +632,7 @@ def _changes_build(days: int = 21) -> list:
             out.append({"at": r["dropped"], "symbol": sym, "kind": "Dropped", "tone": "",
                         "text": f"is no longer an idea (now {r.get('drop_tier') or 'unscored'}"
                                 + (f", score {r.get('drop_score')}" if r.get("drop_score") is not None else "") + ")"})
-    for sc in store.list("scores"):
+    for sc in store.list("scores", fields=SCORE_FIELDS):
         prev, now = sc.get("previous_score"), sc.get("score")
         when = sc.get("analysed") or sc.get("written") or ""
         if isinstance(prev, (int, float)) and isinstance(now, (int, float)) and abs(now - prev) >= 3 and when >= cutoff:
@@ -551,12 +645,13 @@ def _changes_build(days: int = 21) -> list:
     from mb.agents.extraction import routine
     from mb.timefmt import filing_date
     fcut = (datetime.now(timezone.utc) - timedelta(days=min(days, 14))).isoformat(timespec="seconds")
-    for f in store.list("filings", where=[("ingested", ">=", fcut)]):
+    for f in store.list("filings", where=[("ingested", ">=", fcut)],
+                        fields=("symbol", "category", "subject", "date", "ingested", "attachment")):
         if f.get("symbol") in watch and not routine(f):
             d = filing_date(f.get("date"))
             out.append({"at": d.isoformat() if d else f.get("ingested"), "symbol": f.get("symbol"), "kind": "Filing",
                         "tone": "", "text": _short(f.get("subject") or f.get("category"), 160), "link": f.get("attachment")})
-    screens = sorted(store.list("screens"), key=lambda x: x.get("date") or "", reverse=True)
+    screens = store.list("screens", order_by="date", limit=1)
     if screens and (screens[0].get("date") or "") >= cutoff:
         sc = screens[0]
         for key, verb in (("added", "joined"), ("dropped", "left")):
@@ -567,7 +662,7 @@ def _changes_build(days: int = 21) -> list:
     for x in out:
         x["name"] = names.get(x.get("symbol"))
     out.sort(key=lambda x: x.get("at") or "", reverse=True)
-    return out
+    return out[:CHANGES_MAX]
 
 
 def _ideas(store=None) -> dict:
@@ -585,26 +680,29 @@ def ideas(request: Request, view: str = "", lane: str = ""):
 
 
 @app.get("/changes", response_class=HTMLResponse)
-def changes_page(request: Request, kind: str = ""):
+def changes_page(request: Request, kind: str = "", page: int = 1):
     rows = cached("changes", _changes_build)
     kinds = sorted({r["kind"] for r in rows})
     if kind:
         rows = [r for r in rows if r["kind"] == kind]
-    return render(request, "changes.html", rows=rows, kinds=kinds, kind=kind)
+    total = len(rows)
+    rows, page, pages = _page(rows, page)
+    return render(request, "changes.html", rows=rows, kinds=kinds, kind=kind, total=total, page=page, pages=pages,
+                  page_size=PAGE_SIZE)
 
 
 @app.get("/overview", response_class=HTMLResponse)
 def overview(request: Request, msg: str = ""):
     store = get_store()
     week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
-    stats = {
-        "candidates": len(store.list("candidates", where=[("passed", "==", True)])),
-        "hard_alerts": len(store.list("alerts", where=[("severity", "==", "hard"), ("status", "==", "open")])),
-        "soft_alerts": len(store.list("alerts", where=[("severity", "==", "soft"), ("status", "==", "open")])),
-        "filings_7d": len(store.list("filings", where=[("ingested", ">=", week_ago)])),
-        "pending": len(store.list("proposals", where=[("status", "==", "pending")])),
+    stats = {  # server-side counts: nothing is downloaded
+        "candidates": store.count("candidates", where=[("passed", "==", True)]),
+        "hard_alerts": store.count("alerts", where=[("severity", "==", "hard"), ("status", "==", "open")]),
+        "soft_alerts": store.count("alerts", where=[("severity", "==", "soft"), ("status", "==", "open")]),
+        "filings_7d": store.count("filings", where=[("ingested", ">=", week_ago)]),
+        "pending": store.count("proposals", where=[("status", "==", "pending")]),
     }
-    stages, _, _ = _funnel()
+    stages = _funnel_summary()["stages"]
     fresh = _freshness()
     needs = []
     if stats["pending"]:
@@ -941,14 +1039,28 @@ async def upload_announcements(file: UploadFile = File(...)):
     return back("/data", f"Queued {report['rows']} {report['exchange']} announcements; the ingestion agent is loading them now")
 
 
+PAGE_SIZE = 50
+
+
+def _page(rows: list, page: int) -> tuple[list, int, int]:
+    pages = max(1, -(-len(rows) // PAGE_SIZE))
+    page = min(max(1, page), pages)
+    return rows[(page - 1) * PAGE_SIZE: page * PAGE_SIZE], page, pages
+
+
 @app.get("/research", response_class=HTMLResponse)
-def research(request: Request, msg: str = ""):
+def research(request: Request, msg: str = "", page: int = 1):
     store = get_store()
-    scores = sorted(store.list("scores"), key=lambda s: -(s.get("score") or 0))
+    scores = sorted(store.list("scores", fields=SCORE_FIELDS + ("playbook", "archetype", "redteamed",
+                                                                   "redteam_adjustment")),
+                    key=lambda s: -(s.get("score") or 0))
+    total = len(scores)
+    scores, page, pages = _page(scores, page)
     themes = sorted(store.list("themes"), key=lambda t: (not t.get("active"), -(t.get("total") or 0)))
     held = {h["id"] for h in store.list("holdings")}
-    return render(request, "research.html", scores=scores, themes=themes, held=held,
-                  facts=len(store.list("facts")), rescore=store.get("control", "rescore"), msg=msg)
+    return render(request, "research.html", scores=scores, themes=themes, held=held, total=total, page=page,
+                  pages=pages, page_size=PAGE_SIZE,
+                  facts=store.count("facts"), rescore=store.get("control", "rescore"), msg=msg)
 
 
 @app.post("/research/rescore")
@@ -1161,9 +1273,16 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
     if not data["fund"] and not data["cand"] and not data["memo"] and not data["score"]:
         raise HTTPException(404, "Unknown stock (no fundamentals, screen or research for it)")
     memo, score = data["memo"], data["score"]
-    _, _, rows = _funnel()
-    journey = next((r for r in rows if r["id"] == sym), None)
-    stage_names = [x["name"] for x in _funnel()[0]][1:]
+    full = peek_cache("funnel")
+    if full is not None or settings.backend != "gcp":
+        journey = next((r for r in (full or _funnel())[2] if r["id"] == sym), None)
+    elif data["cand"]:  # cold instance: work out this one stock instead of the whole funnel
+        held = bool(store.get("holdings", sym))
+        proposed = any(p.get("action") == "buy starter" for p in store.list("proposals", where=[("symbol", "==", sym)]))
+        journey = _funnel_row({"id": sym, **data["cand"]}, score or None, proposed, held, "?")
+    else:
+        journey = None
+    stage_names = STAGE_NAMES
     val = memo.get("valuation") or {}
     price = val.get("current_price") or data["fund"].get("price")
 

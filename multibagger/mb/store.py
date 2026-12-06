@@ -71,7 +71,8 @@ class LocalStore:
             self._save(coll, data)
 
     def list(self, coll: str, where: Iterable[tuple[str, str, Any]] = (), order_by: str | None = None,
-             desc: bool = True, limit: int | None = None) -> list[dict]:
+             desc: bool = True, limit: int | None = None, fields: Iterable[str] | None = None) -> list[dict]:
+        """fields: return only these fields (plus id), like a Firestore projection, to keep big reads small."""
         with self._lock:
             items = [{"id": k, **v} for k, v in self._load(coll).items()]
         for field, op, value in where:
@@ -80,7 +81,19 @@ class LocalStore:
             present = [i for i in items if i.get(order_by) is not None]
             present.sort(key=lambda i: i[order_by], reverse=desc)
             items = present + [i for i in items if i.get(order_by) is None]
-        return items[:limit] if limit else items
+        items = items[:limit] if limit else items
+        if fields is not None:
+            keep = set(fields)
+            items = [{k: v for k, v in i.items() if k == "id" or k in keep} for i in items]
+        return items
+
+    def get_many(self, coll: str, ids: Iterable[str]) -> dict[str, dict]:
+        with self._lock:
+            data = self._load(coll)
+        return {i: {"id": i, **data[i]} for i in ids if i in data}
+
+    def count(self, coll: str, where: Iterable[tuple[str, str, Any]] = ()) -> int:
+        return len(self.list(coll, where=where, fields=()))
 
 
 def _match(actual, op, value) -> bool:
@@ -120,8 +133,43 @@ class FirestoreStore:
     def delete(self, coll, doc_id):
         self.db.collection(coll).document(doc_id).delete()
 
-    def list(self, coll, where=(), order_by=None, desc=True, limit=None):
-        """Filtered queries sort client-side so no composite indexes are needed (collections stay small)."""
+    def get_many(self, coll, ids):
+        """One batched round trip for many documents (missing ones are left out)."""
+        refs = [self.db.collection(coll).document(i) for i in dict.fromkeys(ids)]
+        out = {}
+        for i in range(0, len(refs), 300):
+            for snap in self.db.get_all(refs[i:i + 300]):
+                if snap.exists:
+                    out[snap.id] = {"id": snap.id, **snap.to_dict()}
+        return out
+
+    def count(self, coll, where=()):
+        """Server-side count: no documents are downloaded."""
+        q, local = self._query(coll, where)
+        if local:
+            return len(self.list(coll, where=where, fields=[w[0] for w in local]))
+        try:
+            res = q.count().get()
+            return int(res[0][0].value)
+        except Exception:  # older client libraries: fall back to a projected read
+            return len(self.list(coll, where=where, fields=["__name__"]))
+
+    def _query(self, coll, where):
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        q = self.db.collection(coll)
+        where = list(where)
+        local = []
+        if len({f for f, _, _ in where}) > 1 and any(op != "==" for _, op, _ in where):
+            local = [w for w in where if w[1] != "=="]
+        for field, op, value in where:
+            if (field, op, value) not in local:
+                q = q.where(filter=FieldFilter(field, op, value))
+        return q, local
+
+    def list(self, coll, where=(), order_by=None, desc=True, limit=None, fields=None):
+        """Filtered queries sort client-side so no composite indexes are needed (collections stay small).
+        fields: a projection, so only those fields are downloaded (plus the id)."""
         from google.cloud.firestore_v1.base_query import FieldFilter
 
         q = self.db.collection(coll)
@@ -136,9 +184,12 @@ class FirestoreStore:
                 q = q.where(filter=FieldFilter(field, op, value))
         if order_by and not where:
             q = q.order_by(order_by, direction=self._fs.Query.DESCENDING if desc else self._fs.Query.ASCENDING)
-            if limit:
-                q = q.limit(limit)
-        items = [{"id": s.id, **s.to_dict()} for s in q.stream()]
+        if limit and not where:
+            q = q.limit(limit)
+        if fields is not None:
+            need = set(fields) | {f for f, _, _ in local} | ({order_by} if order_by else set())
+            q = q.select(sorted(need) or ["__name__"])
+        items = [{"id": s.id, **(s.to_dict() or {})} for s in q.stream()]
         if local:
             items = [i for i in items if all(_match(i.get(f), op, v) for f, op, v in local)]
         if order_by and where:
