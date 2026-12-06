@@ -6,5 +6,6 @@
 {% for c in rows %}<tr><td class="small nowrap">{{c.at|ist('%d %b')}}</td><td><span class="kind k{{c.tone}}">{{c.kind}}</span></td>
 <td class="nowrap">{% if c.symbol %}{{ stock_name(c.symbol, c.name) }}{% endif %}</td>
 <td>{{c.text}}{% if c.link %} <a class="small" href="{{c.link}}" target="_blank" rel="noopener">document ↗</a>{% endif %}</td></tr>{% endfor %}</table></div>
+{% set pager_qs = ('kind=' ~ (kind|urlencode) ~ '&') if kind else '' %}{% include "_pager.html" %}
 {% else %}<div class="card empty">Nothing changed in the last three weeks.</div>{% endif %}
 {% endblock %}

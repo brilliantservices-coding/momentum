@@ -45,13 +45,15 @@
     const f = e.target;
     if (!f.dataset.inplace) return;
     e.preventDefault();
-    f.querySelectorAll('button').forEach(b => { b.disabled = true; b.textContent += '…'; });
+    f.querySelectorAll('button').forEach(b => { b.disabled = true; b.classList.add('busy'); b.innerHTML = '<span class="spin" aria-hidden="true"></span>Working…'; });
+    if (window.mbBusy) window.mbBusy.start();
     try {
       const r = await fetch(f.action, {method: 'POST', body: new FormData(f), headers: {'X-Requested-With': 'fetch'}});
       const j = await r.json();
       say(j.msg || '');
     } catch (err) { say('Could not reach the portal: ' + err); }
     await refresh();
+    if (window.mbBusy) window.mbBusy.stop();
     last = null;
     poll();
   });

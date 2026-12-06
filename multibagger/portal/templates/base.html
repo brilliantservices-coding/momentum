@@ -17,6 +17,46 @@
 <p class="small" style="margin-top:40px">Educational research, not investment advice. Nothing is bought automatically: the owner reviews every proposal and places any order personally.</p>
 </main>
 <div id="tip" role="tooltip" hidden></div>
+<div id="loadbar" aria-hidden="true"></div>
+<script>
+// Click feedback: a loading bar while the next page loads, and a pressed button that says "Working…" and
+// can't be clicked twice while its form is being sent.
+(function () {
+  const bar = document.getElementById('loadbar');
+  let guard = null;
+  function start() { bar.classList.remove('done'); bar.classList.add('on'); clearTimeout(guard); guard = setTimeout(stop, 30000); }
+  function stop() { clearTimeout(guard); if (bar.classList.contains('on')) { bar.classList.add('done'); setTimeout(() => bar.classList.remove('on', 'done'), 300); } }
+  window.mbBusy = {start, stop};
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (a.target === '_blank' || a.hasAttribute('download')) return;
+    const u = new URL(a.href, location.href);
+    if (u.origin !== location.origin) return;
+    if (u.pathname === location.pathname && u.search === location.search && u.hash) return;  // same-page anchor
+    a.classList.add('busy'); start();
+  });
+  document.addEventListener('submit', e => {
+    const f = e.target;
+    if (e.defaultPrevented) return;
+    if (f.dataset.busy) { e.preventDefault(); return; }  // already sending: ignore the second click
+    f.dataset.busy = '1';
+    const b = e.submitter || f.querySelector('button:not([type="button"]), input[type="submit"]');
+    if (b && b.tagName === 'BUTTON' && !f.classList.contains('search')) {
+      b.dataset.label = b.innerHTML; b.classList.add('busy'); b.setAttribute('aria-busy', 'true');
+      b.innerHTML = '<span class="spin" aria-hidden="true"></span>Working…';
+      setTimeout(() => { b.disabled = true; }, 0);  // after the browser has read the button's value
+    }
+    start();
+  });
+  window.addEventListener('pageshow', () => {  // back/forward cache: reset everything
+    stop();
+    document.querySelectorAll('a.busy').forEach(a => a.classList.remove('busy'));
+    document.querySelectorAll('form[data-busy]').forEach(f => { delete f.dataset.busy; });
+    document.querySelectorAll('button.busy').forEach(b => { b.disabled = false; b.classList.remove('busy'); b.removeAttribute('aria-busy'); if (b.dataset.label) b.innerHTML = b.dataset.label; });
+  });
+})();
+</script>
 <script>
 // Info icons: one floating tooltip, positioned on screen so tables and cards never clip it.
 (function () {
