@@ -1,36 +1,55 @@
 {% extends "base.html" %}{% block body %}
 <h1>Ideas</h1>
-<p class="sub">Indian companies that could compound earnings for years. Every listed company is screened each week, the best are read in depth by an AI analyst, and the strongest cases are challenged by a second, sceptical pass. This page shows where that has got to.{% if screen %} Last screen {{screen.date|ist('%d %b %Y')}}.{% endif %}</p>
+<p class="sub">Indian companies that could compound earnings for years. Every listed company is screened each week, the survivors are read in depth by an AI analyst, and the strongest face a sceptical second pass. Nothing here is a buy recommendation.{% if screen %} Last screen {{screen.date|ist('%d %b %Y')}}.{% endif %}</p>
 
-<div class="strip">{% for label, n in funnel_line %}<span><strong>{{ '{:,}'.format(n) }}</strong> {{label}}</span>{% if not loop.last %}<i>→</i>{% endif %}{% endfor %}
-<a href="/funnel">How each company fared →</a></div>
+<div class="kpis">{% for label, n in funnel_line %}<a class="kpi{{ ' hi' if loop.last }}" href="{{ '/screens' if not loop.last else '#ideas' }}"><strong>{{ '{:,}'.format(n) }}</strong><span>{{label}}</span></a>{% endfor %}</div>
 
-<h2>Current ideas{{ info('tier') }}</h2>
-{% if ideas %}<div class="ideas">
-{% for r in ideas %}<a class="idea card" href="/research/{{r.id}}">
-<div class="ihead"><span class="tierbadge t{{r.tier}}">{{r.tier}}</span><div><strong>{{r.name or r.id}}</strong><br><span class="small">{{r.id}}{% if r.industry %} · {{r.industry}}{% endif %}{% if r.mcap %} · ₹{{ '{:,.0f}'.format(r.mcap) }} cr{% endif %}</span></div>
-<div class="iscore"><strong>{{r.score}}</strong><span class="small">score{% if r.previous is number and r.previous != r.score %} · was {{r.previous}}{% endif %}</span></div></div>
-{% if r.about %}<p class="small" style="margin:8px 0 0">{{r.about}}</p>{% endif %}
-{% if r.case %}<p style="margin:8px 0 0">{{r.case}}</p>{% endif %}
+<div class="toolbar" id="ideas">
+<h2 style="margin:0">Current ideas{{ info('tier') }}</h2>
+<div class="row">{% for v,l in [("","All lanes"),("compounder","Compounder"),("inflection","Inflection"),("both","Both lanes")] %}<a class="chip{{ ' on' if lane==v }}" href="/ideas?lane={{v}}{{ '&view=cards' if view=='cards' }}">{{l}}</a>{% endfor %}
+<span class="seg"><a class="{{ 'on' if view=='table' }}" href="/ideas?lane={{lane}}">Table</a><a class="{{ 'on' if view=='cards' }}" href="/ideas?view=cards&lane={{lane}}">Cards</a></span></div>
+</div>
+
+{% if ideas %}
+{% if view == 'cards' %}
+<div class="ideas">{% for r in ideas %}<div class="idea card">
+<div class="ihead"><span class="tierbadge t{{r.tier}}">{{r.tier}}</span><div>{{ stock_name(r.id, r.name, (r.industry or '') ~ (' · ₹' ~ '{:,.0f}'.format(r.mcap) ~ ' cr' if r.mcap else '')) }}</div>
+<div class="iscore"><strong>{{r.score}}</strong><span class="small">{% if r.move %}<span class="{{'tick' if r.move > 0 else 'cross'}}">{{ '▲' if r.move > 0 else '▼' }} {{ r.move|abs }}</span>{% else %}score{% endif %}</span></div></div>
+{% if r.thesis %}<p style="margin:10px 0 0">{{r.thesis}}</p>{% endif %}
+<div class="mini3"><div><span>Base case 3y{{ info('base_multiple') }}</span><strong>{{ '%.1fx'|format(r.base) if r.base is not none else '–' }}</strong></div>
+<div><span>Evidence{{ info('evidence_confidence') }}</span><strong>{{r.evidence or '–'}}</strong></div><div><span>Lane{{ info('lane') }}</span><strong>{{r.lane or '–'}}</strong></div></div>
 {% if r.risk %}<p class="small" style="margin:8px 0 0"><span class="cross">Main risk:</span> {{r.risk}}</p>{% endif %}
-<p class="small tags">{% if r.held %}<span class="pill on">held</span>{% endif %}{% if r.lane %}<span class="pill">{{r.lane}} lane</span>{% endif %}
-<span class="pill {{'on' if r.evidence=='High' else 'off' if r.evidence=='Low' else ''}}">evidence {{r.evidence or '?'}}</span>
-{% if r.bis is not none %}<span class="pill">inflection {{r.bis}}/100</span>{% endif %}
-{% if r.redteam == 'waiting' %}<span class="pill soft">bear case pending</span>{% elif r.redteam %}<span class="pill">bear case done</span>{% endif %}</p>
-</a>{% endfor %}</div>
-<p class="small">Tier A and B are the strongest cases; C is worth following. Evidence shows how much of the case is backed by company filings and documents. Click a card for the full research.</p>
-{% else %}<div class="card empty">No stock has been analysed in depth yet.</div>{% endif %}
+{% if r.watch %}<p class="small" style="margin:4px 0 0"><strong>Watch next:</strong> {{r.watch}}</p>{% endif %}
+<p class="small tags">{% if r.held %}<span class="pill on">held</span>{% endif %}{% if r.redteam == 'waiting' %}<span class="pill soft">bear case pending</span>{% elif r.redteam %}<span class="pill">bear case done</span>{% endif %}<a href="/stock/{{r.id}}">Read the case →</a></p>
+</div>{% endfor %}</div>
+{% else %}
+<div class="tablewrap"><table class="ideatable"><tr><th>#</th><th>Company</th><th>Tier</th><th class="num">Score</th><th class="num">Base case 3y{{ info('base_multiple') }}</th><th>Evidence</th><th>The case in one line</th></tr>
+{% for r in ideas %}<tr><td class="num small">{{loop.index}}</td><td class="nowrap">{{ stock_name(r.id, r.name) }}</td>
+<td><span class="tierbadge sm t{{r.tier}}">{{r.tier}}</span></td>
+<td class="num"><strong>{{r.score}}</strong>{% if r.move %}<br><span class="small {{'tick' if r.move > 0 else 'cross'}}">{{ '▲' if r.move > 0 else '▼' }} {{ r.move|abs }}</span>{% endif %}</td>
+<td class="num">{{ '%.1fx'|format(r.base) if r.base is not none else '–' }}</td>
+<td><span class="pill {{'on' if r.evidence=='High' else 'off' if r.evidence=='Low' else ''}}">{{r.evidence or '–'}}</span></td>
+<td>{{r.thesis or ''}}{% if r.risk %}<br><span class="small"><span class="cross">Risk:</span> {{r.risk}}</span>{% endif %}{% if r.held %} <span class="pill on">held</span>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+<p class="small">Tier A and B are the strongest cases; C is worth following. Base case is the analyst's 3-year value divided by today's price. Evidence shows how much of the case is backed by company filings and documents.</p>
+{% else %}<div class="card empty">{{ 'No ideas in this lane.' if lane else 'No stock has reached tier C or better yet.' }}</div>{% endif %}
 
-<h2>What changed lately</h2>
-{% if changes %}<div class="card"><ul class="feed">{% for c in changes %}<li><span class="small">{{c.at|ist('%d %b')}}</span>
-{% if c.symbol %}<a href="/research/{{c.symbol}}"><strong>{{c.symbol}}</strong></a> {% endif %}<span class="{{'cross' if c.what=='flag' else ''}}">{{c.text}}</span></li>{% endfor %}</ul></div>
-{% else %}<div class="card empty">Nothing new in the last three weeks.</div>{% endif %}
+{% if ahead %}<h2>Great business, price ahead{{ info('', 'Tier C or better, but the base case is under ' ~ '1.5' ~ 'x in 3 years at today\'s price: watched, not proposed.') }}</h2>
+<div class="tablewrap"><table><tr><th>Company</th><th>Tier</th><th class="num">Score</th><th class="num">Base case 3y</th><th>Why we like it</th></tr>
+{% for r in ahead %}<tr><td class="nowrap">{{ stock_name(r.id, r.name) }}</td><td><span class="tierbadge sm t{{r.tier}}">{{r.tier}}</span></td><td class="num">{{r.score}}</td><td class="num">{{ '%.2fx'|format(r.base) }}</td><td class="small">{{r.thesis}}</td></tr>{% endfor %}</table></div>{% endif %}
 
-<h2>How it works</h2>
-<div class="grid2 how">
-<div class="card"><h3>1. Screen</h3><p class="small">Every week each NSE company is checked on growth, returns on capital, cash conversion, debt, promoter holding, valuation and working capital, against its own industry. Companies with pledged shares, weak interest cover, persistent cash burn or exchange surveillance are dropped early.{{ info('early_rejects') }}</p></div>
-<div class="card"><h3>2. Read</h3><p class="small">For the survivors, the AI reads exchange filings, annual reports, presentations and concall transcripts and extracts facts with their sources.{{ info('source_grade') }}</p></div>
-<div class="card"><h3>3. Judge</h3><p class="small">An AI analyst scores seven signal families and looks for a business at a turning point.{{ info('bis') }} Tier A and B names then face a red team that argues the bear case.{{ info('red_team') }}</p></div>
-<div class="card"><h3>4. Decide</h3><p class="small">Nothing is bought automatically. The owner reviews each proposal and places any order personally.</p></div>
+<div class="cols2">
+<div><h2>What changed lately</h2>
+{% if changes %}<div class="card"><ul class="feed">{% for c in changes %}<li><span class="small">{{c.at|ist('%d %b')}}</span> <span class="kind k{{c.tone}}">{{c.kind}}</span>
+{% if c.symbol %}<a href="/stock/{{c.symbol}}"><strong>{{c.name or c.symbol}}</strong></a> {% endif %}{{c.text}}</li>{% endfor %}</ul>
+{% if n_changes > changes|length %}<p class="small" style="margin:8px 0 0"><a href="/changes">All {{n_changes}} changes →</a></p>{% endif %}</div>
+{% else %}<div class="card empty">Nothing new in the last three weeks.</div>{% endif %}</div>
+<div id="how"><h2>How it works</h2>
+<div class="card how"><ol>
+<li><strong>Screen.</strong> Every week each NSE company is checked on growth, returns on capital, cash conversion, debt, promoter holding, valuation and working capital, against its own industry. Pledged shares, weak interest cover, persistent cash burn or exchange surveillance drop a company early.{{ info('early_rejects') }}</li>
+<li><strong>Read.</strong> For the survivors, the AI reads exchange filings, annual reports, presentations and concall transcripts and pulls out facts with their sources.{{ info('source_grade') }}</li>
+<li><strong>Judge.</strong> An AI analyst scores seven signal families and looks for a business at a turning point.{{ info('families') }} Tier A and B then face a red team that argues the bear case.{{ info('red_team') }}</li>
+<li><strong>Decide.</strong> Nothing is bought automatically. The owner reviews each proposal and places any order personally.</li></ol></div></div>
 </div>
 {% endblock %}

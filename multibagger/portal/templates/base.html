@@ -1,17 +1,20 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}Multibagger control{% endblock %}</title><link rel="stylesheet" href="/static/style.css?v={{asset_v}}"></head>
-<body><header><div class="wrap top"><div class="brand">Multibagger<small>agents · India</small></div>
-<nav>{% set main = ([("/","Overview"),("/ideas","Ideas")] if can_act else [("/","Ideas")]) + [("/funnel","Funnel"),("/candidates","Watchlist"),("/research","Research")] + ([("/approvals","Approvals")] if can_act else []) %}
-{% set more = [("/alerts","Red flags"),("/filings","Filings")] + ([("/data","Data"),("/costs","Costs"),("/settings","Settings"),("/viewers","Viewers")] if can_act else [("/overview","Pipeline status"),("/approvals","Approvals")]) %}
-{% macro on(href) %}{{ 'on' if nav==href or (href not in ('/',) and nav.startswith(href)) or (href=='/' and nav==('/ideas' if not can_act else '/')) }}{% endmacro %}
+<title>{% block title %}Multibagger{% endblock %}</title><link rel="stylesheet" href="/static/style.css?v={{asset_v}}"></head>
+<body><header><div class="wrap top"><a class="brand" href="/">Multibagger<small>India</small></a>
+<nav>{% set main = ([("/","Overview")] if can_act else []) + [("/ideas" if can_act else "/","Ideas"),("/screens","Screens"),("/changes","What changed")] + ([("/approvals","Approvals")] if can_act else []) %}
+{% set more = ([("/alerts","Red flags"),("/filings","Filings"),("/research","Research list"),("/data","Data"),("/costs","Costs"),("/settings","Settings"),("/viewers","Viewers")] if can_act else [("/alerts","Red flags"),("/filings","Filings"),("/overview","Pipeline status")]) %}
+{% macro on(href) %}{{ 'on' if (href=='/' and nav in ('/', '/overview')) or (href=='/' and not can_act and nav=='/ideas') or (href!='/' and nav.startswith(href)) }}{% endmacro %}
 {% for href,label in main %}<a href="{{href}}" class="{{ on(href) }}">{{label}}</a>{% endfor %}
-<details class="more{{ ' on' if more|selectattr(0,'equalto',nav)|list }}"><summary>More</summary><div class="menu">{% for href,label in more %}<a href="{{href}}" class="{{ on(href) }}">{{label}}</a>{% endfor %}</div></details></nav>
-<div class="user">{% if not can_act %}<span class="pill" title="You can see everything; running stages and changing settings is limited to the portal's owners">view only</span> {% endif %}{{user}}</div></div></header>
+<details class="more{{ ' on' if more|selectattr(0,'equalto',nav)|list }}"><summary>{{ 'Operate' if can_act else 'More' }}</summary><div class="menu">{% for href,label in more %}<a href="{{href}}" class="{{ on(href) }}">{{label}}</a>{% endfor %}
+{% if can_act %}<a href="/view-as/viewer" class="sep">See the site as a viewer</a>{% endif %}</div></details></nav>
+<form class="search" method="get" action="/stock" role="search"><label for="gsearch" class="vh">Search any company</label><input id="gsearch" type="search" name="q" placeholder="Search any company" autocomplete="off"></form>
+<div class="user">{% if as_viewer %}<span class="pill soft">viewer preview</span> {% elif not can_act %}<span class="pill" title="You can read everything; running stages and changing settings is limited to the portal's owners">view only</span> {% endif %}{{user}}</div></div></header>
 <main class="wrap">
+{% if as_viewer %}<div class="banner preview">You're seeing the site exactly as a read-only viewer does. <a href="/view-as/owner"><strong>Back to the owner view</strong></a></div>{% endif %}
 {% if kill.killed %}<div class="banner bad"><strong>Kill switch is on.</strong> {{kill.reason}} ({{kill.at|ist}}). Scheduled runs are paused.</div>{% endif %}
 {% if msg %}<div class="flash">{{msg}}</div>{% endif %}
 {% block body %}{% endblock %}
-<p class="small" style="margin-top:40px">Educational research tool, not financial advice. Agents propose; you decide and place every order yourself.</p>
+<p class="small" style="margin-top:40px">Educational research, not investment advice. Nothing is bought automatically: the owner reviews every proposal and places any order personally.</p>
 </main>
 <div id="tip" role="tooltip" hidden></div>
 <script>

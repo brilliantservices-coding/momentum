@@ -1,59 +1,127 @@
-{% extends "base.html" %}{% block body %}
-<p class="small"><a href="/candidates">← Watchlist</a>{% if memo %} · <a href="/research/{{sym}}">Full research memo</a>{% endif %} · <a href="/filings?symbol={{sym}}">Filings</a></p>
-<h1>{{sym}} {% if score.tier %}<span class="pill {{'on' if score.tier in ('A','B') else 'off' if score.tier=='Reject' else ''}}">tier {{score.tier}}</span>{% endif %}
-{% if cand.lane %}<span class="pill on">{{cand.lane}} lane</span>{{ info('lane') }}{% endif %}</h1>
-<p class="sub">{{ stock_link(sym, cand.name or fund.name) }}{% if cand.industry or fund.industry %} · {{cand.industry or fund.industry}}{% endif %}{% if cand.playbook %} · playbook <strong>{{playbooks.get(cand.playbook, {}).get('name', cand.playbook)}}</strong>{{ info('playbook') }}{% endif %}
-{% if fund.mcap %} · ₹{{"{:,.0f}".format(fund.mcap)}} cr{% endif %}</p>
-{% if not qualified %}<div class="banner">Not health-qualified for AI research{% if cand %} (it isn't on the watchlist through either lane{% if cand.lanes and cand.lanes.compounder and not cand.lanes.inflection %}, or meets fewer rules than the Settings minimum{% endif %}){% endif %}. Scheduled AI runs skip it; you can still run a stage for it below.</div>{% endif %}
+{% extends "base.html" %}{% block title %}{{ stock_title or sym }} · Multibagger{% endblock %}{% block body %}
+{% set f = fund %}
+{% set is_idea = score.tier in ('A','B','C') and score.depth != 'triage' %}
+{% set ahead = is_idea and scenarios.base is not none and scenarios.base < 1.5 %}
+<p class="small"><a href="{{ '/ideas' if is_idea else '/screens' }}">← {{ 'Ideas' if is_idea else 'Screens' }}</a> · <a href="/filings?symbol={{sym}}">Filings</a> · <a href="#views">Views from readers</a></p>
 
-<h2>{{ 'Pipeline for this stock' if can_act else 'How far it got' }}</h2>
+<div class="stockhead">
+<div><h1>{{ stock_title or sym }}</h1>
+<p class="sub" style="margin:2px 0 0">{{sym}}{% if cand.industry or f.industry %} · {{cand.industry or f.industry}}{% endif %}{% if f.mcap %} · ₹{{"{:,.0f}".format(f.mcap)}} cr{% endif %}{% if f.pe is number %} · P/E {{ "%.0f"|format(f.pe) }}{% endif %}
+{% set x = ext_links(sym, stock_title) %} · <a class="ext" href="{{x.yahoo}}" target="_blank" rel="noopener">Yahoo ↗</a>{% if x.tradingview %} · <a class="ext" href="{{x.tradingview}}" target="_blank" rel="noopener">TradingView ↗</a>{% endif %} · <a class="ext" href="{{x.screener}}" target="_blank" rel="noopener">Screener ↗</a></p></div>
+</div>
+
+<section class="verdict" aria-label="Verdict">
+<div><span>Verdict</span><strong>{% if ahead %}Price ahead{% elif is_idea %}Idea · tier {{score.tier}}{% elif score.tier == 'Research' %}Research: look again later{% elif score.tier == 'Reject' %}Not an idea{% elif score.depth == 'triage' %}Quick triage only{% elif journey %}Stopped: {{ stage_short(journey.reached) }}{% else %}Not screened{% endif %}</strong>
+{% if is_idea and idea %}<em>idea since {{idea.since|ist('%d %b %Y')}}</em>{% elif ahead %}<em>watched, not proposed</em>{% endif %}</div>
+<div><span>Score{{ info('score') }}</span><strong>{{ score.score if score.score is not none else (score.triage_score ~ ' (triage)' if score.triage_score is not none else '–') }}{% if score.previous_score is number and score.score is number and score.previous_score != score.score %} <small class="{{'tick' if score.score > score.previous_score else 'cross'}}">{{ '▲' if score.score > score.previous_score else '▼' }} {{ (score.score - score.previous_score)|abs|round(1) }}</small>{% endif %}</strong></div>
+<div><span>3-year value vs price{{ info('base_multiple') }}</span><strong>{% if scenarios.base is not none %}{{ '%.1fx'|format(scenarios.bear) if scenarios.bear is not none else '–' }} / {{ '%.1fx'|format(scenarios.base) }} / {{ '%.1fx'|format(scenarios.bull) if scenarios.bull is not none else '–' }}{% else %}–{% endif %}</strong><em>bear / base / bull</em></div>
+<div><span>Evidence{{ info('evidence_confidence') }}</span><strong>{{ score.evidence_confidence or '–' }}</strong><em>{{facts|length}} facts · {{sources.docs_read}} documents read</em></div>
+<div><span>Last reviewed</span><strong>{{ memo.written|ist('%d %b %Y') if memo.written else (score.analysed|ist('%d %b %Y') if score.analysed else '–') }}</strong></div>
+</section>
+
+{% if not memo %}<div class="card journey"><h3 style="margin-top:0">{{ 'Where it stopped' if journey and journey.reached < 6 else 'How far it got' }}</h3>
+{% if journey %}<ol class="steps">{% for n in stage_names[:7] %}<li class="{{ 'done' if loop.index <= journey.reached else 'stop' if loop.index == journey.reached + 1 else '' }}">{{n}}</li>{% endfor %}</ol>
+<p style="margin:8px 0 0"><strong>Why:</strong> {{ journey.why|capitalize }}.</p>
+{% if score.depth == 'triage' and score.triage %}<p class="small">Quick triage on the numbers: {{score.triage.summary}}</p>{% endif %}
+{% else %}<p class="small">No screen result yet: fundamentals for it haven't been loaded.</p>{% endif %}</div>{% endif %}
+
+{% if memo %}
+<div class="card primer">
+<h3 style="margin-top:0">The case</h3>
+{% if memo.company_primer %}<p>{{memo.company_primer}}</p>{% endif %}
+{% if memo.multibagger_case or memo.one_sentence_thesis %}<p><strong>{{ memo.one_sentence_thesis or '' }}</strong>{% if memo.multibagger_case %} {{memo.multibagger_case|cite}}{% endif %}</p>{% endif %}
+{% if memo.summary %}<p class="small"><strong>Latest evidence:</strong> {{memo.summary|cite}}</p>{% endif %}
+{% if memo.archetype or score.playbook or cand.lane %}<p class="small">{% if score.playbook %}Playbook: {{playbooks.get(score.playbook, {}).get('name', score.playbook)}}{{ info('playbook') }}{% endif %}{% if memo.archetype %}{{ ' · ' if score.playbook }}Archetype: {{memo.archetype}}{{ info('archetype') }}{% endif %}{% if cand.lane %} · {{cand.lane}} lane{{ info('lane') }}{% endif %}</p>{% endif %}
+</div>
+
+<h2>Why it scores {{score.score}}{{ info('families') }}</h2>
+<div class="card fams">{% for fm in families %}
+<details class="fam"><summary><span class="fname">{{fm.key|capitalize}}{% if fm.unverified %} <span class="pill soft" title="No usable evidence: counted at half weight">unverified</span>{% endif %}</span>
+<span class="fbar"><i class="{{ 'good' if fm.share is not none and fm.share >= 0.6 else 'bad' if fm.share is not none and fm.share < 0.35 else 'mid' }}" style="width:{{ (100*fm.share)|round(0) if fm.share is not none else 0 }}%"></i></span>
+<span class="fpts">{{ fm.points if fm.points is not none else '–' }} / {{fm.weight}}</span></summary>
+{% if fm.evidence %}<ul class="small">{% for e in fm.evidence %}<li>{{e}}</li>{% endfor %}</ul>{% else %}<p class="small">No evidence noted.</p>{% endif %}</details>{% endfor %}
+{% if score.notes %}<p class="small" style="margin:8px 0 0">{{score.notes|join(' · ')}}</p>{% endif %}
+{% if score.gates and (score.gates.a_missing or score.gates.b_missing) %}<p class="small" style="margin:6px 0 0">Tier gates not met{{ info('tier_gates') }}: {{ (score.gates.a_missing + score.gates.b_missing)|join(' · ') }}</p>{% endif %}
+</div>
+
+<div class="grid2">
+<div class="card"><h3 class="good">Why it could work</h3>{% if memo.drivers %}<ul>{% for d in memo.drivers %}<li>{{d.driver|cite}}{% if d.proof_metric %} <span class="small">· proof: {{d.proof_metric}}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="small">No drivers listed.</p>{% endif %}</div>
+<div class="card"><h3 class="bad">What could go wrong{{ info('key_risks') }}</h3>{% if memo.key_risks or (redteam and redteam.missed_risks) %}<ul>{% for r in memo.key_risks or [] %}<li>{{r|cite}}</li>{% endfor %}{% for r in (redteam.missed_risks if redteam else []) or [] %}<li>{{r.risk}} <span class="small">· red team</span></li>{% endfor %}</ul>{% else %}<p class="small">None listed.</p>{% endif %}</div>
+<div class="card"><h3>What to watch next{{ info('open_questions') }}</h3>{% set pend = (memo.inflection_tracker or [])|rejectattr('status','equalto','CONFIRMED')|list %}{% if memo.open_questions or pend %}<ul>{% for q in memo.open_questions or [] %}<li>{{q|cite}}</li>{% endfor %}{% for t in pend[:3] %}<li>{{t.signal}}{% if t.target_metric %}: {{t.target_metric}} {{t.target}}{% endif %}</li>{% endfor %}</ul>{% else %}<p class="small">Nothing listed.</p>{% endif %}</div>
+<div class="card"><h3>When we'd sell{{ info('kill_criteria') }}</h3>{% if memo.kill_criteria or (memo.add_trim_exit and memo.add_trim_exit.exit) %}<ul>{% for k in memo.kill_criteria or [] %}<li>{{k|cite}}</li>{% endfor %}{% if memo.add_trim_exit and memo.add_trim_exit.exit %}<li>{{memo.add_trim_exit.exit}}</li>{% endif %}</ul>{% else %}<p class="small">Not set.</p>{% endif %}</div>
+</div>
+{% endif %}
+
+<div class="cols2">
+<div><h2>Changed since the last memo</h2><div class="card">
+{% if history|length > 1 %}{% set a = history[-2] %}{% set b = history[-1] %}<p style="margin-top:0">Score {{a.score.score}} ({{a.score.tier}}) on {{a.written|ist('%d %b')}} → {{b.score.score}} ({{b.score.tier}}) on {{b.written|ist('%d %b')}}.</p>{% endif %}
+{% if memo.recent_history %}<p class="small" style="margin:0">{{memo.recent_history|cite}}</p>{% elif history|length <= 1 %}<p class="small" style="margin:0">{{ 'First memo; nothing to compare yet.' if memo else 'No memo yet.' }}</p>{% endif %}
+{% if alerts %}<p class="small" style="margin:8px 0 0">Open red flags: {% for a in alerts %}<span class="pill {{a.severity}}" title="{{a.detail}}">{{a.rule|flag}}</span> {% endfor %}</p>{% endif %}
+</div></div>
+<div><h2>Based on</h2><div class="card">
+<ul class="srcs">{% for d in sources.docs %}<li><span class="pill {{'on' if d.state=='read' else 'soft' if d.state in ('waiting','filing') else 'off' if d.state=='unavailable' else ''}}">{{ {'read':'read','waiting':'waiting','filing':'filed','unavailable':'not available','not_fetched':'not fetched'}[d.state] }}</span> {{d.label}}{% if d.detail %} <span class="small">· {{d.detail}}</span>{% endif %}</li>{% endfor %}
+<li><span class="pill">{{sources.filings_read}} of {{sources.filings}}</span> exchange filings read</li></ul>
+{% if docs_waiting %}<p class="small">Waiting to be read: {% for d in docs_waiting %}{{d.rsplit('/',1)[-1]}}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+{% if can_act %}<form method="post" action="/stock/{{sym}}/documents"><button title="Put {{sym}} first on the PC task's download list">Fetch documents</button></form>{% endif %}
+</div></div>
+</div>
+
+<h2>Full research</h2>
+<div class="card folds">
+{% if memo.bis_scored %}<details><summary>Business Inflection Score: {{memo.bis_scored.total}} / 100 ({{memo.bis_scored.label}}){{ info('bis') }}</summary>
+<div class="tablewrap"><table><tr><th>Component</th><th>Points</th></tr>
+{% for k,w in bis_weights.items() %}<tr><td>{{k|replace('_',' ')|capitalize}}</td><td class="num">{{memo.bis_scored.components.get(k, 0)}} / {{w}}</td></tr>{% endfor %}</table></div>
+{% if memo.bis and memo.bis.notes %}<p class="small">{{memo.bis.notes|cite}}</p>{% endif %}</details>{% endif %}
+{% if memo.sector_signals %}<details><summary>Sector signal convergence{{ info('convergence') }}{% if memo.convergence %}: {{'passed' if memo.convergence.passed else 'not passed'}}{% endif %}</summary>
+<div class="tablewrap"><table><tr><th>Signal</th><th>Status</th><th>Source</th><th>Evidence</th></tr>
+{% for x in memo.sector_signals %}<tr><td>{{x.signal}}</td><td><span class="pill {{'on' if x.status=='CONFIRMED' else 'hard' if x.status=='FAILED' else ''}}">{{x.status}}</span></td><td class="small">{{x.source_grade}} · {{x.source_group}}</td><td class="small">{{x.evidence|cite}}</td></tr>{% endfor %}</table></div>
+{% if memo.convergence and memo.convergence.reasons %}<p class="small">{{memo.convergence.reasons|join(' · ')}}</p>{% endif %}</details>{% endif %}
+{% if memo.inflection_tracker %}<details><summary>Inflection-to-earnings tracker{{ info('inflection_tracker') }}</summary>
+<div class="tablewrap"><table><tr><th>Signal</th><th>First seen</th><th>Expected consequence</th><th>Target</th><th>Actual</th><th>Status</th></tr>
+{% for t in memo.inflection_tracker %}<tr><td>{{t.signal}}</td><td class="small">{{t.first_observed or ''}} {{t.first_seen|ist('%d %b %Y')}}</td><td class="small">{{t.expected_consequence}}</td><td class="small">{{t.target_metric}} {{t.target}}</td><td class="small">{{t.actual or '–'}}</td>
+<td><span class="pill {{'on' if t.status=='CONFIRMED' else 'hard' if t.status=='FAILED' else ''}}">{{t.status}}{% if t.stale %} (stale){% endif %}</span></td></tr>{% endfor %}</table></div></details>{% endif %}
+{% if memo %}<details id="redteam"><summary>Red team{{ info('red_team') }}: {{ redteam.verdict if redteam else ('waiting' if score.redteam_needed else 'not needed below tier B') }}</summary>
+{% if redteam %}<p class="small">Score {{redteam.score_before}} → {{redteam.score_after}} · {{redteam.written|ist}}</p><p>{{redteam.bear_case|cite}}</p>
+{% if redteam.closest_false_positive %}<p class="small"><strong>Closest false positive:</strong> {{redteam.closest_false_positive}}</p>{% endif %}
+{% if redteam.weak_evidence %}<p class="small">Weak evidence: {{redteam.weak_evidence|join(' · ')|cite}}</p>{% endif %}{% endif %}</details>{% endif %}
+{% if memo.add_trim_exit or memo.extraordinary_claims or memo.guidance_track_record %}<details><summary>Add, trim and exit plan{{ info('add_trim_exit') }}</summary><ul>
+{% if memo.add_trim_exit %}<li><strong>Add:</strong> {{memo.add_trim_exit.add}}</li><li><strong>Trim:</strong> {{memo.add_trim_exit.trim}}</li><li><strong>Exit:</strong> {{memo.add_trim_exit.exit}}</li>{% endif %}</ul>
+{% if memo.extraordinary_claims %}<p class="small">Needs more corroboration: {{memo.extraordinary_claims|join(' · ')}}</p>{% endif %}
+{% if memo.guidance_track_record %}<p class="small">Guidance record: {{memo.guidance_track_record}}</p>{% endif %}</details>{% endif %}
+<details><summary>Extracted facts ({{facts|length}}){{ info('facts') }}</summary>
+{% if facts %}<div class="tablewrap"><table><tr><th>Type</th><th>Statement</th><th>Period</th><th>Source</th></tr>
+{% for x in facts %}<tr><td><span class="pill">{{x.type}}</span></td><td>{{x.statement}}</td><td class="small">{{x.period or ''}}</td><td class="small">{% if x.source_url %}<a class="ext" href="{{x.source_url}}" rel="noopener" target="_blank">{{x.source_label}}</a>{% else %}{{x.source_label}}{% endif %}{% if x.page %} p.{{x.page}}{% endif %}{% if x.source_grade %} · {{x.source_grade}}{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="small">No facts extracted yet.</p>{% endif %}</details>
+{% if history|length > 1 %}<details><summary>Score history</summary><p class="small">{% for h in history %}{{h.written|ist('%d %b %Y')}}: {{h.score.score}} ({{h.score.tier}}){{ ' · ' if not loop.last }}{% endfor %}</p></details>{% endif %}
+{% if cand %}<details><summary>Screen: {{cand.met}}/{{cand.known}} rules met{% if cand.lane %}, {{cand.lane}} lane{% endif %}</summary>
+<div class="grid wide">
+<div><h3>Compounder lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.compounder else 'off'}}">{{'pass' if cand.lanes.compounder else 'no'}}</span>{% endif %}</h3>
+<ul class="small">{% for k,v in (cand.rules or {}).items() %}<li>{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %} {{rule_labels.get(k,k)}}</li>{% endfor %}</ul></div>
+<div><h3>Inflection lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.inflection else 'off'}}">{{'pass' if cand.lanes.inflection else 'no'}}</span>{% endif %}</h3>
+{% if cand.trigger_events %}<ul class="small">{% for t in cand.trigger_events %}<li>{{t}}</li>{% endfor %}</ul>{% else %}<p class="small">No change signals yet.</p>{% endif %}
+{% if cand.quant_bis is not none %}<p class="small">Inflection score from the numbers alone: {{cand.quant_bis}}/100{{ info('quant_bis') }}</p>{% endif %}</div>
+</div>
+{% if triggers %}<p class="small">Positive filing triggers: {% for t in triggers %}<span class="pill on" title="{{t.subject}}">{{t.label}}</span> {% endfor %}</p>{% endif %}
+{% if missing_sector_data %}<p class="small">Sector-critical data still missing: {{missing_sector_data|join(', ')}}</p>{% endif %}</details>{% endif %}
+<details{% if can_act %} open{% endif %}><summary>{{ 'Pipeline for this stock' if can_act else 'How far it got' }}</summary>
+{% if not qualified %}<p class="small">Not health-qualified for AI research: scheduled AI runs skip it{{ '; you can still run a stage for it below' if can_act }}.</p>{% endif %}
 <div class="tablewrap"><table><tr><th>Stage</th><th>Status</th><th>What's on file / what's left</th><th>Last done</th>{% if can_act %}<th></th>{% endif %}</tr>
 {% for s in stages %}<tr><td>{{s.label}}{% if s.llm %} <span class="small">(AI)</span>{% endif %}</td>
 <td><span class="pill {{'on' if s.state=='done' else 'off' if s.state=='failed' else 'soft' if s.state in ('partial','waiting') else ''}}">{{ {'done':'done','todo':'to do','partial':'partly done','waiting':'waiting','failed':'stopped here','na':'not needed'}[s.state] }}</span></td>
 <td class="small">{{s.detail}}{% if s.request and s.request.status=='queued' %}<br><strong>Requested {{s.request.requested|ist}}: queued</strong>{% elif s.request %}<br>Last request {{s.request.finished|ist}}: {{s.request.result}}{% endif %}</td>
 <td class="small">{{s.when|ist if s.when else '–'}}</td>
-{% if can_act %}<td>{% if s.agent == 'documents' %}<form method="post" action="/stock/{{sym}}/documents"><button{% if s.state=='todo' %} class="primary"{% endif %} title="Put {{sym}} first on the PC task's download list (annual report, presentation, concall transcript)">Fetch</button></form>{% elif s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}
+{% if can_act %}<td>{% if s.agent == 'documents' %}<form method="post" action="/stock/{{sym}}/documents"><button{% if s.state=='todo' %} class="primary"{% endif %}>Fetch</button></form>{% elif s.can_run %}<form method="post" action="/stock/{{sym}}/run/{{s.agent}}"><button{% if s.state in ('todo','partial') %} class="primary"{% endif %} title="Run {{s.label}} for {{sym}} only{% if s.llm %}; uses the AI and counts toward the daily cap{% endif %}">{{'Run' if s.state in ('todo','partial','na') else 'Re-run'}}{% if s.llm and not qualified %} anyway{% endif %}</button></form>{% endif %}</td>{% endif %}</tr>{% endfor %}
 </table></div>
-{% if can_act %}<p class="small">Running a stage here handles this stock only, even if its inputs haven't changed. If that agent is busy, the request waits and goes first in its next run. Usual order: Fundamentals → Screen → Fact extraction → Company analyst → Red team.</p>{% endif %}
-
-{% if cand %}<h2>Screen</h2>
-<div class="grid wide">
-<div class="card"><h3>Compounder lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.compounder else 'off'}}">{{'pass' if cand.lanes.compounder else 'no'}}</span>{% endif %}</h3>
-<ul class="small">{% for k,v in (cand.rules or {}).items() %}<li>{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %} {{rule_labels.get(k,k)}}</li>{% endfor %}</ul>
-{% if cand.relative_passes %}<p class="small">Passed against its industry: {{cand.relative_passes|join(', ')}}</p>{% endif %}</div>
-<div class="card"><h3>Inflection lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.inflection else 'off'}}">{{'pass' if cand.lanes.inflection else 'no'}}</span>{% endif %}</h3>
-{% if cand.trigger_events %}<ul class="small">{% for t in cand.trigger_events %}<li>{{t}}</li>{% endfor %}</ul>{% else %}<p class="small">No change signals yet.</p>{% endif %}
-<p class="small">Needs signals from two different groups (demand, margin, returns, filing events): {{(cand.signal_groups or [])|join(', ') or 'none'}}.
-{% if cand.health %}Health: {% for k,v in cand.health.items() %}{{'✓' if v else '✗'}} {{k|replace('_',' ')}}{{', ' if not loop.last}}{% endfor %}.{% endif %}</p></div>
-<div class="card"><h3>Inflection score (numbers only){% if cand.quant_bis is not none %}: {{cand.quant_bis}}/100{% endif %}{{ info('quant_bis') }}</h3>
-{% if cand.quant_bis_parts %}<ul class="small">{% for k,v in cand.quant_bis_parts.items() %}<li>{{k|replace('_',' ')|capitalize}}: {{v}} / {{bis_weights[k]}}</li>{% endfor %}</ul>{% endif %}
-<p class="small">Research priority {{cand.research_priority}}{{ info('research_priority') }}. Ranks the AI queue; the analyst's own BIS replaces it once the stock is analysed.</p></div>
+{% if can_act %}<p class="small">A stage run here handles this stock only. If that agent is busy, the request waits and goes first in its next run.</p>{% endif %}</details>
 </div>
-{% endif %}
 
-<h2>Change variables{{ info('change_variables') }} and reinvestment{{ info('reinvestment') }}</h2>
-{% set cv=[("revenue_growth_1y","Revenue growth, last year %"),("revenue_acceleration","Revenue acceleration (pts)"),("qtr_acceleration","Latest quarter vs last year (pts)"),("revenue_growth_ttm","TTM revenue growth %"),("relative_growth_gap","Growth vs sector (pts)"),("ebitda_margin","EBITDA margin %"),("margin_delta","Margin change, annual (pts)"),("qtr_margin_delta","Margin change, quarter on year-ago (pts)"),("incremental_roce","Incremental ROCE %"),("sales_to_capital_delta","Sales/capital change"),("reinvestment_rate","Reinvestment rate (net capex / NOPAT) %"),("cwip_to_net_block","CWIP / net block %"),("reinvestment_growth","Growth funded at current returns %")] %}
-<div class="tablewrap"><table><tr><th>Measure</th><th>Value</th><th>Industry percentile</th></tr>
-{% for k,l in cv %}<tr><td>{{l}}</td><td class="num">{{ "%.1f"|format(fund[k]) if fund[k] is number else '–' }}</td><td class="num">{{ (cand.peer_pct or {}).get(k, '–') }}</td></tr>{% endfor %}
-{% for k in ("roce","sales_cagr_3y","cash_conversion") %}{% if (cand.peer_pct or {}).get(k) is not none %}<tr><td>{{ {'roce':'ROCE %','sales_cagr_3y':'3-year sales CAGR %','cash_conversion':'Cash conversion (CFO/EBITDA)'}[k] }}</td><td class="num">{{ "%.1f"|format(fund[k]) if fund[k] is number else ('%.2f'|format(fund.cfo_3y / fund.ebitda_3y) if k=='cash_conversion' and fund.cfo_3y is number and fund.ebitda_3y else '–') }}</td><td class="num">{{cand.peer_pct[k]}}</td></tr>{% endif %}{% endfor %}
-</table></div>
-{% if cand.peer_pct and cand.peer_pct.peer_group %}<p class="small">Peers: {{cand.peer_pct.peer_group}}</p>{% endif %}
-
-{% if missing_sector_data %}<h2>Sector-critical data still missing</h2><p class="small">For the {{playbooks.get(cand.playbook, {}).get('name', '')}} playbook. These lower evidence confidence until a fact or field supplies them; company documents usually do.</p>
-<ul>{% for m in missing_sector_data %}<li>{{m}}</li>{% endfor %}</ul>{% endif %}
-
-{% if triggers %}<h2>Positive filing triggers</h2><div class="tablewrap"><table><tr><th>Type</th><th>Filing</th><th>Date</th></tr>
-{% for t in triggers %}<tr><td><span class="pill on">{{t.label}}</span></td><td class="small">{% if t.link %}<a class="ext" href="{{t.link}}" target="_blank" rel="noopener">{{t.subject}}</a>{% else %}{{t.subject}}{% endif %}</td><td class="small">{{t.date}}</td></tr>{% endfor %}</table></div>{% endif %}
-
-{% if alerts %}<h2>Open red flags</h2><ul>{% for a in alerts %}<li><span class="pill {{a.severity}}">{{a.rule}}</span> {{a.detail}} <span class="small">· {{a.source}}</span></li>{% endfor %}</ul>{% endif %}
-
-<h2>Documents</h2>
-{% if docs or docs_waiting %}<ul>{% for d in docs %}<li>{{d.kind}} ({{d.source_grade}}) · {{d.file.rsplit('/',1)[-1]}} · {{d.facts}} facts · read {{d.extracted|ist}}</li>{% endfor %}
-{% for d in docs_waiting %}<li>{{d.rsplit('/',1)[-1]}} · <span class="small">waiting for fact extraction</span></li>{% endfor %}</ul>
-{% else %}<div class="card empty">No annual report, presentation or concall transcript yet. The PC task downloads them for the top 50 qualified stocks into <code>inbox/docs/{{sym}}/</code>.</div>{% endif %}
-
-<h2>Extracted facts ({{facts|length}})</h2>
-{% if facts %}<div class="tablewrap"><table><tr><th>Type</th><th>Statement</th><th>Period</th><th>Source</th></tr>
-{% for f in facts[:60] %}<tr><td><span class="pill">{{f.type}}</span></td><td>{{f.statement}}</td><td class="small">{{f.period or ''}}</td><td class="small">{{f.source_grade or ''}} · {{f.source_type or ''}}{% if f.page %} p.{{f.page}}{% endif %}</td></tr>{% endfor %}</table></div>
-{% else %}<div class="card empty">No facts yet: run Fact extraction above.</div>{% endif %}
+<h2 id="views">What do you think about this stock or the analysis?</h2>
+<div class="card">
+<form method="post" action="/research/{{sym}}/comment" class="viewer-ok"><label class="vh" for="vtext">Your view</label><textarea id="vtext" name="text" maxlength="2000" required placeholder="Your view on {{name or sym}}, the case, the risks or anything the analysis missed"></textarea>
+<p style="margin-bottom:0"><button class="primary">Share your view</button> <span class="small">Shown here with your email to everyone who can open this portal.</span></p></form>
+</div>
+{% if comments %}<div class="card" style="margin-top:12px">{% for c in comments %}<div class="comment"><p class="small" style="margin:0 0 4px"><strong>{{c.user}}</strong> · {{c.at|ist}}
+{% if can_act or c.user == me %}<form method="post" action="/research/{{sym}}/comment/{{c.id}}/hide" class="viewer-ok" style="display:inline"><button class="link" title="Remove this comment">remove</button></form>{% endif %}</p>
+<p style="margin:0;white-space:pre-wrap">{{c.text}}</p></div>{% endfor %}</div>
+{% else %}<p class="small">No views shared yet.</p>{% endif %}
 {% endblock %}

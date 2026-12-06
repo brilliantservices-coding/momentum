@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block body %}
+<h1>Screens</h1>
+<p class="sub">Every company we looked at, how far it got and why it stopped. Click a stage to list who stopped there.{% if screen %} Last screen {{screen.date|ist('%d %b %Y')}}.{% endif %}</p>
+{% if not viewer %}{% include "_freshness.html" %}{% endif %}
+<div class="card funnel">{% set top = (stages|map(attribute='n')|max) or 1 %}
+{% for s in stages %}<a class="fstep {{'on' if s.idx and s.idx==stage}}" {% if s.idx %}href="/screens?stage={{s.idx}}" title="Show companies that stopped here"{% endif %}>
+<span class="flabel">{{s.name}}</span><span class="fbar"><i style="width:{{ [100*s.n/top, 0.5 if s.n else 0]|max }}%"></i></span><span class="num">{{ '{:,}'.format(s.n) }}</span></a>{% endfor %}
+{% if stages[1].n == 0 %}<p class="small" style="margin-bottom:0">Nothing has been screened yet because no fundamentals are loaded. Run the Fundamentals agent (or <a href="/data">upload an export</a>), then the Screener agent.</p>{% endif %}
+</div>
+
+<form class="toolbar" method="get" action="/screens" style="margin-top:16px">
+{% if stage %}<input type="hidden" name="stage" value="{{stage}}">{% endif %}
+<label class="vh" for="sq">Search symbol or name</label><input id="sq" type="text" name="q" value="{{q}}" placeholder="Search symbol or name">
+<label class="vh" for="slane">Lane</label><select id="slane" name="lane"><option value="">All lanes</option>{% for v in ("compounder","inflection") %}<option value="{{v}}" {{'selected' if lane==v}}>{{v|capitalize}}</option>{% endfor %}</select>
+<label class="vh" for="stier">Tier</label><select id="stier" name="tier"><option value="">Any tier</option>{% for v in ("A","B","C","Research","Reject") %}<option value="{{v}}" {{'selected' if tier==v}}>Tier {{v}}</option>{% endfor %}</select>
+<label class="small"><input type="checkbox" name="watch" value="1" {{'checked' if watch}}> watchlist and beyond</label>
+<button>Filter</button>{% if stage or q or lane or tier or watch %} <a class="btn" href="/screens">Clear</a>{% endif %}
+</form>
+<p class="small" style="margin:4px 0 10px">{% if stage %}Stopped at "{{stages[stage].name}}": {% endif %}{{ '{:,}'.format(total) }} compan{{ 'y' if total == 1 else 'ies' }}{% if viewer and not q and not stage %} on the watchlist or further. Search to find any other company and see why it stopped{% endif %}.</p>
+
+{% macro mark(v) %}{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %}{% endmacro %}
+{% set cols=[("growth","Growth"),("roce","ROCE"),("cash_conversion","Cash conversion"),("balance_sheet","Debt"),("promoter","Promoter"),("valuation","Valuation (PEG)"),("working_capital","Working capital")] %}
+{% if rows %}<div class="tablewrap"><table><tr><th>Company</th><th class="num">Mcap ₹cr</th><th>Rules met{{ info('', 'Growth, ROCE, cash conversion, debt, promoter, valuation and working capital, in that order. Hover a mark for the rule.') }}</th><th>Got to</th><th>Why it stopped, or the verdict</th><th>Flags</th></tr>
+{% for r in rows %}<tr><td class="nowrap">{{ stock_name(r.id, r.name, r.industry) }}</td>
+<td class="num">{{ "{:,.0f}".format(r.mcap) if r.mcap is not none else '–' }}</td>
+<td class="nowrap"><span class="rules">{% for k,l in cols %}{% set v=(r.rules or {}).get(k) %}<span title="{{l}}: {{ 'no data' if v is none else 'met' if v else 'not met' }}">{{ mark(v) }}</span>{% endfor %}</span> <span class="small">{{r.met}}/{{r.known}}</span></td>
+<td>{% if r.tier and r.tier in ('A','B','C') %}<span class="pill on">idea · tier {{r.tier}}</span>{% elif r.tier %}<span class="pill">tier {{r.tier}}</span>{% else %}<span class="pill {{'off' if r.reached < 5 else ''}}">{{ stage_short(r.reached) }}</span>{% endif %}{% if r.lane %}<br><span class="small">{{r.lane}} lane</span>{% endif %}</td>
+<td class="small">{% if r.score is not none %}Score {{r.score}}{% if r.tier %} (tier {{r.tier}}){% endif %}. {% endif %}{{ r.why|capitalize }}{% if r.band %} <span class="unk" title="Analyst band">· {{ {'deep':'full-analysis band','light':'quick-triage band','tail':'screen only'}.get(r.band, r.band) }}</span>{% endif %}</td>
+<td class="small">{% for a in alerts.get(r.id, []) %}<span class="pill {{a.severity}}" title="{{a.detail or ''}}">{{a.rule|flag}}</span> {% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% if pages > 1 %}<div class="pager"><span class="small">{{ (page-1)*50 + 1 }}–{{ [page*50, total]|min }} of {{ '{:,}'.format(total) }}</span>
+{% if page > 1 %}<a class="btn" href="/screens?{{qs}}&page={{page-1}}">← Previous</a>{% endif %}{% if page < pages %}<a class="btn" href="/screens?{{qs}}&page={{page+1}}">Next →</a>{% endif %}</div>{% endif %}
+{% else %}<div class="card empty">No companies {{'match' if stage or q or lane or tier else 'screened yet'}}.</div>{% endif %}
+
+{% if not viewer %}<details class="fold"><summary><h2 style="display:inline">Factors across screened companies</h2> <span class="small">how many passed each rule</span></summary>
+{% if stages[1].n %}<div class="tablewrap"><table><tr><th>Factor</th><th>Favourable</th><th>Unfavourable</th><th>No data</th><th></th></tr>
+{% for f in factors %}{% set tot=(f.pass+f.fail+f.unknown) or 1 %}<tr><td>{{f.label}}</td><td class="num"><span class="tick">{{f.pass}}</span></td><td class="num"><span class="cross">{{f.fail}}</span></td><td class="num"><span class="unk">{{f.unknown}}</span></td>
+<td style="min-width:140px"><div class="split"><i class="g" style="width:{{100*f.pass/tot}}%"></i><i class="r" style="width:{{100*f.fail/tot}}%"></i></div></td></tr>{% endfor %}</table></div>
+<p class="small">"No data" means neither Yahoo nor the Trendlyne export has that number for the company.</p>
+{% else %}<div class="card empty">Factor results appear after the first screen.</div>{% endif %}</details>{% endif %}
+{% endblock %}

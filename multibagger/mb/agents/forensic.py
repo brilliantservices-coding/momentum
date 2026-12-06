@@ -12,13 +12,23 @@ FILING_LOOKBACK_DAYS = 3
 def run(store, log) -> dict:
     stamp = now_iso()
     new_alerts: dict[str, dict] = {}
+    existing = {a["id"]: a for a in store.list("alerts", where=[("source", "==", "fundamentals")])}
+    regraded = {}
 
     for f in store.list("fundamentals"):
         for fl in structured_flags(f):
             aid = f"{f['id']}-{fl['rule']}"
-            if not store.get("alerts", aid):
+            old = existing.get(aid) or (None if existing else store.get("alerts", aid))
+            if not old:
                 new_alerts[aid] = {"symbol": f["id"], "name": f.get("name"), **fl, "source": "fundamentals",
                                    "created": stamp, "status": "open"}
+            elif old.get("status") == "open" and old.get("severity") != fl["severity"]:
+                # the rule's grading changed (e.g. profit without cash is soft for shipyards and developers)
+                regraded[aid] = {"severity": fl["severity"], "detail": fl["detail"], "regraded": stamp}
+    for aid, patch in regraded.items():
+        store.set("alerts", aid, patch, merge=True)
+    if regraded:
+        log.info("forensic: %d open alerts regraded", len(regraded))
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=FILING_LOOKBACK_DAYS)).isoformat(timespec="seconds")
     filings = store.list("filings", where=[("ingested", ">=", cutoff)])

@@ -82,6 +82,105 @@ def stock_link(symbol, name=None):
 templates.env.globals["stock_link"] = stock_link
 
 
+def ext_links(symbol, name=None) -> dict:
+    """Yahoo Finance, TradingView and Screener.in pages for a stock (as in the momentum portal). A BSE-only stock
+    (numeric scrip code) uses its NSE symbol when the name matches one; TradingView is left out without one."""
+    sym = str(symbol or "").strip().upper()
+    nse = sym if sym and not sym.isdigit() else _nse_by_name().get(_name_key(name))
+    yahoo = (f"https://finance.yahoo.com/quote/{quote(nse)}.NS/" if nse
+             else f"https://finance.yahoo.com/lookup/?s={quote(str(name or sym))}")
+    out = {"yahoo": yahoo, "screener": f"https://www.screener.in/company/{quote(nse or sym)}/"}
+    if nse:
+        out["tradingview"] = f"https://in.tradingview.com/chart/?symbol=NSE%3A{quote(nse)}"
+    return out
+
+
+def stock_name(symbol, name=None, sub: str | None = None, links: bool = True):
+    """A stock's name linking to its own page, with small Yahoo · TradingView · Screener links under it."""
+    from markupsafe import Markup, escape
+    sym = str(symbol or "").strip().upper()
+    if not sym:
+        return escape(name or "")
+    label = escape(name or sym)
+    extra = f'<span class="sym">{escape(sym)}</span>' if name and name != sym else ""
+    html = f'<a class="stk" href="/stock/{quote(sym)}">{label}</a>{extra}'
+    if sub:
+        html += f'<span class="ssub">{escape(sub)}</span>'
+    if links:
+        x = ext_links(sym, name)
+        parts = [f'<a href="{x["yahoo"]}" target="_blank" rel="noopener" title="Yahoo Finance">Yahoo</a>']
+        if x.get("tradingview"):
+            parts.append(f'<a href="{x["tradingview"]}" target="_blank" rel="noopener" title="TradingView chart">TradingView</a>')
+        parts.append(f'<a href="{x["screener"]}" target="_blank" rel="noopener" title="Screener.in">Screener</a>')
+        html += '<span class="xl">' + " · ".join(parts) + "</span>"
+    return Markup(f'<span class="sname">{html}</span>')
+
+
+templates.env.globals["stock_name"] = stock_name
+templates.env.globals["ext_links"] = ext_links
+
+FLAG_LABELS = {
+    "pledge_above_20": "Promoter pledge above 20%", "pledge_rising": "Promoter pledge rising",
+    "profit_without_cash": "Profit not turning into cash", "contingent_liabilities": "Large contingent liabilities",
+    "receivables_rising": "Customers paying slower", "cwip_jump": "Unfinished capex jumped",
+    "equity_dilution": "New shares issued", "promoter_selling": "Promoter selling",
+    "auditor_resignation": "Auditor resigned", "qualified_opinion": "Auditor qualified the accounts",
+    "regulatory_action": "Regulator action", "default": "Default or insolvency", "rating_downgrade": "Credit rating cut",
+    "preferential_issue": "Preferential share issue", "cfo_cs_change": "CFO or company secretary left",
+    "name_change": "Company name change"}
+
+
+def flag_label(rule) -> str:
+    return FLAG_LABELS.get(str(rule or ""), str(rule or "").replace("_", " ").capitalize())
+
+
+templates.env.filters["flag"] = flag_label
+
+DOC_LABELS = {"annual-report": "Annual report", "results": "Results", "presentation": "Investor presentation",
+              "concall": "Concall transcript", "rating": "Credit rating"}
+_REF = re.compile(r"\b(fact|fund|filing|theme):([A-Za-z0-9_.\-]+)")
+
+
+def source_label(ref: str) -> str:
+    """A short readable name for a citation such as fact:doc-POWERINDIA-presentation-Q2FY27-0 or
+    fund:incremental_roce."""
+    kind, _, key = str(ref).partition(":")
+    if kind == "fund":
+        return "the numbers (" + key.replace("_", " ") + ")"
+    if kind == "theme":
+        return "sector theme"
+    m = re.match(r"(?:doc-)?[A-Z0-9&]+-(annual-report|results|presentation|concall|rating)-?([A-Za-z0-9]*)", key)
+    if kind == "fact" and m:
+        period = re.sub(r"^(Q[1-4])(FY\d+)$", r"\1 \2", m.group(2) or "")
+        return f"{DOC_LABELS[m.group(1)]}{' ' + period if period else ''}"
+    return "exchange filing" if kind in ("filing", "fact") else ref
+
+
+def cite(text) -> str:
+    """Replaces raw citation ids in analyst text with short source names."""
+    return _REF.sub(lambda m: source_label(m.group(0)), str(text or ""))
+
+
+templates.env.filters["cite"] = cite
+
+_cache: dict = {}
+CACHE_SECONDS = int(os.getenv("MB_PAGE_CACHE_SECONDS", "300"))
+
+
+def cached(key: str, fn, ttl: int | None = None):
+    """Heavy page data (whole-collection reads) is kept for a few minutes on Cloud Run; any owner action clears it.
+    Off for the local backend and tests, where data changes between requests."""
+    import time
+    if settings.backend != "gcp" or not CACHE_SECONDS:
+        return fn()
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < (ttl or CACHE_SECONDS):
+        return hit[1]
+    val = fn()
+    _cache[key] = (time.time(), val)
+    return val
+
+
 def info(key: str, text: str | None = None):
     """Hover/focus info icon explaining a term (see mb/glossary.py)."""
     from markupsafe import Markup, escape
@@ -165,6 +264,9 @@ def admit_viewer(user: str) -> str | None:
     return None
 
 
+VIEW_COOKIE = "mb_view"
+
+
 def can_act(request: Request) -> bool:
     return getattr(request.state, "role", None) == "admin"
 
@@ -183,7 +285,13 @@ async def guard(request: Request, call_next):
             refused = admit_viewer(user)
             if refused:
                 return HTMLResponse(refused, status_code=403)
+        request.state.real_role = role
+        if role == "admin" and request.cookies.get(VIEW_COOKIE) == "viewer":
+            role = "viewer"  # an owner previewing the site exactly as read-only viewers see it
+            request.state.as_viewer = True
         request.state.role = role
+        if role == "admin" and request.method == "POST":
+            _cache.clear()  # an owner action may change what pages show
         if role != "admin" and request.method not in ("GET", "HEAD", "OPTIONS") and not VIEWER_POSTS.match(path):
             # read-only viewers: every action is refused here, whatever page or script sent it
             text = NOT_ALLOWED if path.startswith(("/agents/", "/pipeline/", "/stock/")) else NOT_ALLOWED_CHANGE
@@ -204,7 +312,8 @@ def render(request: Request, name: str, **ctx):
     ctx.setdefault("nav", request.url.path)
     ctx.update(request=request, user=current_user(request), kill=store.get("control", "global") or {},
                settings=settings, playbooks=PLAYBOOKS, bis_weights=BIS_WEIGHTS,
-               can_act=can_act(request), not_allowed=NOT_ALLOWED, not_allowed_change=NOT_ALLOWED_CHANGE)
+               can_act=can_act(request), not_allowed=NOT_ALLOWED, not_allowed_change=NOT_ALLOWED_CHANGE,
+               as_viewer=getattr(request.state, "as_viewer", False))
     return templates.TemplateResponse(request, name, ctx)
 
 
@@ -245,6 +354,10 @@ def _freshness():
 
 
 def _funnel():
+    return cached("funnel", _funnel_build)
+
+
+def _funnel_build():
     """Every screened company, the furthest stage it reached and why it stopped there."""
     store = get_store()
     universe = len(store.list("universe"))
@@ -324,6 +437,22 @@ def healthz():
     return {"ok": True, "role": ROLE}
 
 
+@app.get("/view-as/{mode}")
+def view_as(request: Request, mode: str):
+    """Owners switch between their own view and exactly what read-only viewers see, without signing in again."""
+    if getattr(request.state, "real_role", None) != "admin" or mode not in ("viewer", "owner"):
+        raise HTTPException(403, NOT_ALLOWED_CHANGE)
+    ref = request.headers.get("referer") or "/"
+    dest = urlparse(ref).path if urlparse(ref).netloc in ("", request.url.netloc) else "/"
+    resp = RedirectResponse(dest or "/", status_code=303)
+    if mode == "viewer":
+        resp.set_cookie(VIEW_COOKIE, "viewer", max_age=8 * 3600, httponly=True, samesite="lax",
+                        secure=settings.backend == "gcp")
+    else:
+        resp.delete_cookie(VIEW_COOKIE)
+    return resp
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, msg: str = ""):
     """Admins land on the overview; read-only viewers on the ideas page."""
@@ -333,61 +462,135 @@ def home(request: Request, msg: str = ""):
 
 
 TIER_ORDER = {"A": 0, "B": 1, "C": 2}
+PRICE_AHEAD = 1.5  # an idea whose base case is under this multiple is shown as "great business, price ahead"
 
 
-def _ideas(store) -> dict:
+def _short(text, n=170) -> str:
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= n else t[: n - 1].rsplit(" ", 1)[0] + "…"
+
+
+def _funnel_line(store, cands=None, scores=None, n_ideas=None) -> list:
+    """The same five counts everywhere (Ideas, Screens): universe, screened, watchlist, analysed, ideas."""
+    cands = cands if cands is not None else {c["id"]: c for c in store.list("candidates")}
+    scores = scores if scores is not None else {s["id"]: s for s in store.list("scores")}
+    universe = {u["id"] for u in store.list("universe")}
+    nse_screened = sum(1 for k in cands if k in universe) if universe else len(cands)
+    from mb import idealog
+    return [("NSE companies", len(universe)), ("screened", nse_screened),
+            ("on the watchlist", sum(1 for c in cands.values() if c.get("passed") and not c.get("blocked_by"))),
+            ("analysed in depth", sum(1 for s in scores.values() if s.get("depth") != "triage" and s.get("score") is not None)),
+            ("ideas", n_ideas if n_ideas is not None else sum(1 for s in scores.values() if idealog.is_idea(s)))]
+
+
+def _ideas_build() -> dict:
     """The short version of everything: the analysed ideas worth reading, what changed lately, and the funnel."""
+    store = get_store()
     scores = {s["id"]: s for s in store.list("scores")}
     memos = {m["id"]: m for m in store.list("memos")}
     cands = {c["id"]: c for c in store.list("candidates")}
     held = {h["id"] for h in store.list("holdings")}
+    since = {r.get("symbol"): r.get("since") for r in store.list("idea_log") if not r.get("dropped")}
     rows = []
     for sym, sc in scores.items():
         if sc.get("tier") not in TIER_ORDER or sc.get("depth") == "triage":
             continue
         m, c = memos.get(sym) or {}, cands.get(sym) or {}
+        prev = sc.get("previous_score")
+        val = m.get("valuation") or {}
+        thesis = m.get("one_sentence_thesis") or m.get("multibagger_case") or m.get("summary")
+        watch = next((d.get("proof_metric") for d in (m.get("drivers") or []) if d.get("proof_metric")), None) \
+            or (m.get("open_questions") or [None])[0]
         rows.append({"id": sym, "name": sc.get("name") or c.get("name"), "tier": sc.get("tier"), "score": sc.get("score"),
-                     "previous": sc.get("previous_score"), "bis": sc.get("bis"),
+                     "previous": prev if isinstance(prev, (int, float)) else None,
+                     "move": round(sc["score"] - prev, 1) if isinstance(prev, (int, float)) and sc.get("score") is not None else None,
+                     "bis": sc.get("bis"), "base": sc.get("base_multiple"), "bear": val.get("bear_3y"),
                      "evidence": sc.get("evidence_confidence"), "lane": c.get("lane"), "held": sym in held,
-                     "industry": c.get("industry"), "mcap": c.get("mcap"),
-                     "about": m.get("company_primer"), "case": m.get("multibagger_case") or m.get("one_sentence_thesis"),
-                     "risk": (m.get("key_risks") or [None])[0], "redteam": "waiting" if sc.get("redteam_needed") else
-                     ("done" if store.get("redteam", sym) else None), "written": m.get("written") or sc.get("analysed")})
+                     "industry": c.get("industry"), "mcap": c.get("mcap"), "thesis": _short(thesis),
+                     "about": _short(m.get("company_primer"), 220), "risk": _short((m.get("key_risks") or [None])[0], 140),
+                     "watch": _short(watch, 140), "since": since.get(sym),
+                     "redteam": "waiting" if sc.get("redteam_needed") else ("done" if store.get("redteam", sym) else None),
+                     "written": m.get("written") or sc.get("analysed")})
     rows.sort(key=lambda r: (TIER_ORDER[r["tier"]], -(r["score"] or 0)))
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=21)).isoformat(timespec="seconds")
-    changes = []
-    for h in store.list("memo_history"):
-        if (h.get("written") or "") < cutoff:
-            continue
-        sc = h.get("score") or {}
-        changes.append({"at": h.get("written"), "symbol": h.get("symbol"), "what": "analysed",
-                        "text": f"scored {sc.get('score')} (tier {sc.get('tier')})"})
+    ideas = [r for r in rows if r["base"] is None or r["base"] >= PRICE_AHEAD]
+    ahead = [r for r in rows if r["base"] is not None and r["base"] < PRICE_AHEAD]
     screens = sorted(store.list("screens"), key=lambda x: x.get("date") or "", reverse=True)
-    if screens:
-        sc = screens[0]
-        if sc.get("added"):
-            changes.append({"at": sc.get("date"), "what": "screen", "text": f"{len(sc['added'])} new on the watchlist: "
-                            + ", ".join(sc["added"][:8]) + ("…" if len(sc["added"]) > 8 else "")})
-        if sc.get("dropped"):
-            changes.append({"at": sc.get("date"), "what": "screen", "text": f"{len(sc['dropped'])} left the watchlist: "
-                            + ", ".join(sc["dropped"][:8]) + ("…" if len(sc["dropped"]) > 8 else "")})
-    for a in store.list("alerts", where=[("severity", "==", "hard")]):
-        if a.get("status") == "open" and (a.get("created") or "") >= cutoff:
-            changes.append({"at": a.get("created"), "symbol": a.get("symbol"), "what": "flag",
-                            "text": f"hard red flag: {a.get('detail') or a.get('rule')}"})
-    changes.sort(key=lambda x: x.get("at") or "", reverse=True)
-    n_universe = len(store.list("universe"))
-    funnel_line = [("NSE universe", n_universe), ("screened", len(cands)),
-                   ("on the watchlist", sum(1 for c in cands.values() if c.get("passed"))),
-                   ("analysed in depth", sum(1 for s in scores.values() if s.get("depth") != "triage")),
-                   ("ideas (tier A-C)", len(rows))]
-    return {"ideas": rows, "changes": changes[:12], "funnel_line": funnel_line,
+    return {"ideas": ideas, "ahead": ahead, "funnel_line": _funnel_line(store, cands, scores, len(rows)),
             "screen": screens[0] if screens else None}
 
 
+def _changes_build(days: int = 21) -> list:
+    """What changed lately, newest first: ideas added or dropped, score moves, material filings and hard red flags
+    for watchlist stocks, and the latest screen's additions and removals."""
+    store = get_store()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    names = {}
+    for c in store.list("candidates"):
+        names[c["id"]] = c.get("name")
+    watch = {c["id"] for c in store.list("candidates", where=[("passed", "==", True)])}
+    out = []
+    for r in store.list("idea_log"):
+        sym = r.get("symbol")
+        if (r.get("since") or "") >= cutoff:
+            out.append({"at": r["since"], "symbol": sym, "kind": "New idea", "tone": "good",
+                        "text": f"became an idea: tier {r.get('tier')}, score {r.get('score')}"})
+        if (r.get("dropped") or "") >= cutoff:
+            out.append({"at": r["dropped"], "symbol": sym, "kind": "Dropped", "tone": "",
+                        "text": f"is no longer an idea (now {r.get('drop_tier') or 'unscored'}"
+                                + (f", score {r.get('drop_score')}" if r.get("drop_score") is not None else "") + ")"})
+    for sc in store.list("scores"):
+        prev, now = sc.get("previous_score"), sc.get("score")
+        when = sc.get("analysed") or sc.get("written") or ""
+        if isinstance(prev, (int, float)) and isinstance(now, (int, float)) and abs(now - prev) >= 3 and when >= cutoff:
+            out.append({"at": when, "symbol": sc["id"], "kind": "Score up" if now > prev else "Score down",
+                        "tone": "good" if now > prev else "bad", "text": f"score {prev:g} → {now:g} (tier {sc.get('tier')})"})
+    for a in store.list("alerts", where=[("severity", "==", "hard")]):
+        if a.get("status") == "open" and (a.get("created") or "") >= cutoff and a.get("symbol") in watch:
+            out.append({"at": a.get("created"), "symbol": a.get("symbol"), "kind": "Red flag", "tone": "bad",
+                        "text": f"{flag_label(a.get('rule'))}: {a.get('detail') or ''}"})
+    from mb.agents.extraction import routine
+    from mb.timefmt import filing_date
+    fcut = (datetime.now(timezone.utc) - timedelta(days=min(days, 14))).isoformat(timespec="seconds")
+    for f in store.list("filings", where=[("ingested", ">=", fcut)]):
+        if f.get("symbol") in watch and not routine(f):
+            d = filing_date(f.get("date"))
+            out.append({"at": d.isoformat() if d else f.get("ingested"), "symbol": f.get("symbol"), "kind": "Filing",
+                        "tone": "", "text": _short(f.get("subject") or f.get("category"), 160), "link": f.get("attachment")})
+    screens = sorted(store.list("screens"), key=lambda x: x.get("date") or "", reverse=True)
+    if screens and (screens[0].get("date") or "") >= cutoff:
+        sc = screens[0]
+        for key, verb in (("added", "joined"), ("dropped", "left")):
+            if sc.get(key):
+                out.append({"at": sc.get("date"), "kind": "Screen", "tone": "",
+                            "text": f"{len(sc[key])} {verb} the watchlist: " + ", ".join(sc[key][:8])
+                                    + ("…" if len(sc[key]) > 8 else "")})
+    for x in out:
+        x["name"] = names.get(x.get("symbol"))
+    out.sort(key=lambda x: x.get("at") or "", reverse=True)
+    return out
+
+
+def _ideas(store=None) -> dict:
+    return cached("ideas", _ideas_build)
+
+
 @app.get("/ideas", response_class=HTMLResponse)
-def ideas(request: Request):
-    return render(request, "ideas.html", nav="/ideas", **_ideas(get_store()))
+def ideas(request: Request, view: str = "", lane: str = ""):
+    data = dict(_ideas())
+    if lane in ("compounder", "inflection", "both"):
+        data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") == lane]
+    changes = cached("changes", _changes_build)
+    return render(request, "ideas.html", nav="/ideas", view="cards" if view == "cards" else "table", lane=lane,
+                  changes=changes[:6], n_changes=len(changes), **data)
+
+
+@app.get("/changes", response_class=HTMLResponse)
+def changes_page(request: Request, kind: str = ""):
+    rows = cached("changes", _changes_build)
+    kinds = sorted({r["kind"] for r in rows})
+    if kind:
+        rows = [r for r in rows if r["kind"] == kind]
+    return render(request, "changes.html", rows=rows, kinds=kinds, kind=kind)
 
 
 @app.get("/overview", response_class=HTMLResponse)
@@ -402,8 +605,23 @@ def overview(request: Request, msg: str = ""):
         "pending": len(store.list("proposals", where=[("status", "==", "pending")])),
     }
     stages, _, _ = _funnel()
-    return render(request, "overview.html", stats=stats, cost=_month_cost(),
-                  fresh=_freshness(), stages=stages, msg=msg, nav="/overview" if not can_act(request) else "/",
+    fresh = _freshness()
+    needs = []
+    if stats["pending"]:
+        needs.append(("/approvals", f"{stats['pending']} buy or exit ticket{'s' if stats['pending'] != 1 else ''} to decide"))
+    if fresh.get("ann_stale"):
+        needs.append(("/data", "Announcements are " + (f"{fresh['ann_age']:.0f} days old" if fresh.get("ann_age") is not None
+                                                        else "not loaded") + ": check the PC download task"))
+    try:
+        waiting = [p for p in get_blob().list(FUND_INBOX) if not p.endswith("/")]
+    except Exception:
+        waiting = []
+    if waiting:
+        needs.append(("/data", f"{len(waiting)} fundamentals file{'s' if len(waiting) != 1 else ''} waiting to import"))
+    if stats["hard_alerts"]:
+        needs.append(("/alerts", f"{stats['hard_alerts']} open hard red flags to review"))
+    return render(request, "overview.html", stats=stats, cost=_month_cost(), needs=needs,
+                  fresh=fresh, stages=stages, msg=msg, nav="/overview",
                   **_pipeline_ctx())
 
 
@@ -413,7 +631,7 @@ def _pipeline_ctx(with_ready: bool = True) -> dict:
     store = get_store()
     agents = {a["id"]: a for a in _agents_with_state()}
     try:
-        info = pipeline.ready(store) if with_ready else {}
+        info = cached("ready", lambda: pipeline.ready(store), 120) if with_ready else {}
     except Exception as exc:  # the view still works without the counts
         info = {a: {"due": False, "why": f"could not check: {type(exc).__name__}"} for a in agents}
     run = pipeline.state(store)
@@ -534,40 +752,65 @@ def kill(request: Request, action: str = Form(...)):
     return back("/", msg)
 
 
-@app.get("/funnel", response_class=HTMLResponse)
-def funnel(request: Request, stage: int = 0, q: str = ""):
+STAGE_SHORT = ["screened", "passed early checks", "enough data", "passed the rules", "watchlist", "analysed",
+               "idea", "cleared red team", "proposed", "held"]
+
+
+def stage_short(reached) -> str:
+    try:
+        return STAGE_SHORT[int(reached) - 1]
+    except (TypeError, ValueError, IndexError):
+        return "–"
+
+
+templates.env.globals["stage_short"] = stage_short
+SCREENS_PAGE = 50
+WATCHLIST_STAGE = 5  # rows that reached the watchlist (no hard red flag) or further
+
+
+@app.get("/screens", response_class=HTMLResponse)
+def screens(request: Request, stage: int = 0, q: str = "", lane: str = "", tier: str = "", page: int = 1,
+            watch: int = 0):
+    """Funnel and watchlist in one table: every company, how far it got and why it stopped. Read-only viewers see
+    the watchlist and beyond; rejected companies show up for them only when searched for."""
     stages, factors, rows = _funnel()
+    viewer = not can_act(request)
     if stage:
         rows = [r for r in rows if r["reached"] == stage]
+    elif (viewer and not q) or watch:
+        rows = [r for r in rows if r["reached"] >= WATCHLIST_STAGE]
     if q:
         rows = [r for r in rows if q.upper() in r["id"] or q.lower() in (r.get("name") or "").lower()]
+    if lane in ("compounder", "inflection"):
+        rows = [r for r in rows if ((r.get("lanes") or {}).get(lane))]
+    if tier:
+        rows = [r for r in rows if (r.get("tier") or "") == tier]
+    total = len(rows)
+    pages = max(1, -(-total // SCREENS_PAGE))
+    page = min(max(1, page), pages)
+    shown = rows[(page - 1) * SCREENS_PAGE: page * SCREENS_PAGE]
     store = get_store()
-    shown = 500 if (stage or q) else 100  # the full list is long; a stage or a search narrows it
-    return render(request, "funnel.html", stages=stages, factors=factors, rows=rows[:shown], total=len(rows),
-                  stage=stage, q=q, rule_labels=RULE_LABELS, gate_labels=GATE_LABELS, fresh=_freshness(),
+    alerts = {}
+    for a in store.list("alerts", where=[("status", "==", "open")]):
+        alerts.setdefault(a.get("symbol"), []).append(a)
+    from urllib.parse import urlencode
+    params = {k: v for k, v in {"stage": stage or "", "q": q, "lane": lane, "tier": tier, "watch": watch or ""}.items() if v}
+    return render(request, "screens.html", nav="/screens", stages=stages, factors=factors, rows=shown, total=total,
+                  stage=stage, q=q, lane=lane, tier=tier, watch=watch, page=page, pages=pages, qs=urlencode(params),
+                  rule_labels=RULE_LABELS, alerts=alerts, viewer=viewer, fresh=_freshness(),
                   screen=(store.list("screens", order_by="date", limit=1) or [None])[0])
+
+
+@app.get("/funnel", response_class=HTMLResponse)
+def funnel(request: Request, stage: int = 0, q: str = ""):
+    return screens(request, stage=stage, q=q)
 
 
 @app.get("/candidates", response_class=HTMLResponse)
 def candidates(request: Request, all: int = 0):
-    store = get_store()
-    where = [] if all else [("passed", "==", True)]
-    from mb.agents._context import strength
-    rows = sorted(store.list("candidates", where=where, order_by="met", limit=3000 if all else 500), key=strength)
+    """The old watchlist page: the same table, from the watchlist stage down."""
     lane = request.query_params.get("lane", "")
-    if lane in ("compounder", "inflection"):
-        rows = [r for r in rows if (r.get("lanes") or {}).get(lane)]
-    rows = rows[:500]
-    from mb.agents._context import qualified
-    need = int(llm.get_settings(store).get("min_rules_met") or 5)
-    for r in rows:
-        r["qualified"] = qualified(r, need)
-    alerts = {}
-    for a in store.list("alerts", where=[("status", "==", "open")]):
-        alerts.setdefault(a.get("symbol"), []).append(a)
-    return render(request, "candidates.html", rows=rows, alerts=alerts, show_all=all, lane=lane,
-                  progress=_progress(store),
-                  screen=(store.list("screens", order_by="date", limit=1) or [None])[0])
+    return screens(request, watch=0 if all else 1, lane=lane)
 
 
 @app.get("/alerts", response_class=HTMLResponse)
@@ -587,16 +830,24 @@ def alert_update(request: Request, alert_id: str, status: str = Form(...), note:
 
 
 @app.get("/filings", response_class=HTMLResponse)
-def filings(request: Request, symbol: str = ""):
+def filings(request: Request, symbol: str = "", all: int = 0):
+    """Newest first. By default only material filings of watchlist stocks (routine notices such as newspaper
+    publications or share-certificate losses are hidden); a symbol filter shows all of that company's."""
     store = get_store()
     where = [("symbol", "==", symbol.upper())] if symbol else []
-    rows = store.list("filings", where=where, order_by="ingested", limit=200)
+    rows = store.list("filings", where=where, order_by="ingested", limit=200 if (symbol or all) else 600)
+    hidden = 0
+    if not symbol and not all:
+        from mb.agents.extraction import routine
+        watch = {c["id"] for c in store.list("candidates", where=[("passed", "==", True)])}
+        keep = [r for r in rows if r.get("symbol") in watch and not routine(r)]
+        hidden, rows = len(rows) - len(keep), keep[:200]
     from mb.timefmt import filing_date
     def when(r):
         d = filing_date(r.get("date"))
         return d.timestamp() if d else 0.0
     rows.sort(key=when, reverse=True)  # newest filing first
-    return render(request, "filings.html", rows=rows, symbol=symbol)
+    return render(request, "filings.html", rows=rows, symbol=symbol, show_all=all, hidden=hidden)
 
 
 @app.get("/approvals", response_class=HTMLResponse)
@@ -713,21 +964,8 @@ def research_rescore(request: Request):
 
 @app.get("/research/{symbol}", response_class=HTMLResponse)
 def research_company(request: Request, symbol: str):
-    store = get_store()
-    sym = symbol.upper()
-    memo, score = store.get("memos", sym), store.get("scores", sym)
-    if not memo and not score:
-        raise HTTPException(404, "No research on this company yet")
-    facts = store.list("facts", where=[("symbol", "==", sym)], order_by="extracted", limit=100)
-    history = store.list("memo_history", where=[("symbol", "==", sym)], order_by="written", limit=10)
-    comments = sorted((c for c in store.list("comments", where=[("symbol", "==", sym)]) if not c.get("hidden")),
-                      key=lambda c: c.get("at") or "", reverse=True)
-    fund = store.get("fundamentals", sym) or {}
-    return render(request, "research_company.html", sym=sym, memo=memo or {}, score=score or {},
-                  redteam=store.get("redteam", sym), facts=facts, history=history,
-                  fundamentals=fund, weights=WEIGHTS,
-                  cand=store.get("candidates", sym) or {}, comments=comments, me=current_user(request),
-                  msg=request.query_params.get("msg", ""))
+    """The research memo now lives on the stock's own page."""
+    return stock_page(request, symbol)
 
 
 CONCALL_WORDS = ("transcript", "concall", "con call", "conference call", "earnings call")
@@ -900,21 +1138,64 @@ def _progress(store) -> dict:
 
 
 @app.get("/stock", response_class=HTMLResponse)
-def stock_lookup(symbol: str = ""):
-    return RedirectResponse(f"/stock/{quote(symbol.strip().upper())}" if symbol.strip() else "/candidates",
-                            status_code=303)
+def stock_lookup(symbol: str = "", q: str = ""):
+    """The search box on every page: a known symbol opens its page, anything else searches names on Screens."""
+    term = (symbol or q).strip()
+    if not term:
+        return RedirectResponse("/ideas", status_code=303)
+    store = get_store()
+    sym = term.upper()
+    if store.get("candidates", sym) or store.get("fundamentals", sym) or store.get("scores", sym):
+        return RedirectResponse(f"/stock/{quote(sym)}", status_code=303)
+    return RedirectResponse(f"/screens?q={quote(term)}", status_code=303)
 
 
 @app.get("/stock/{symbol}", response_class=HTMLResponse)
 def stock_page(request: Request, symbol: str, msg: str = ""):
+    """One page per stock: the verdict and the case on top, the reasons as bars per signal family, risks and when
+    we'd sell, then everything else folded (full memo, red team, facts, screen, pipeline for owners)."""
     from mb.requests import STAGES
     store = get_store()
     sym = symbol.upper()
     data = _stock_stages(store, sym)
-    if not data["fund"] and not data["cand"] and not data["memo"]:
+    if not data["fund"] and not data["cand"] and not data["memo"] and not data["score"]:
         raise HTTPException(404, "Unknown stock (no fundamentals, screen or research for it)")
-    return render(request, "stock.html", sym=sym, **data, stage_labels={a: lbl for a, lbl, _ in STAGES},
-                  rule_labels=RULE_LABELS, msg=msg)
+    memo, score = data["memo"], data["score"]
+    _, _, rows = _funnel()
+    journey = next((r for r in rows if r["id"] == sym), None)
+    stage_names = [x["name"] for x in _funnel()[0]][1:]
+    val = memo.get("valuation") or {}
+    price = val.get("current_price") or data["fund"].get("price")
+
+    def mult(v):
+        try:
+            return round(float(v) / float(price), 2) if v is not None and price else None
+        except (TypeError, ValueError):
+            return None
+    scenarios = {k: mult(val.get(f"{k}_3y")) for k in ("bear", "base", "bull")}
+    if scenarios["base"] is None and score.get("base_multiple") is not None:
+        scenarios["base"] = score.get("base_multiple")
+    families = []
+    for k, w in WEIGHTS.items():
+        pts = (score.get("families") or {}).get(k)
+        fam = (memo.get("families") or {}).get(k) or {}
+        share = (pts / w) if isinstance(pts, (int, float)) and w else None
+        families.append({"key": k, "weight": w, "points": pts, "share": share,
+                         "evidence": [cite(e) for e in fam.get("evidence") or []],
+                         "unverified": k in (score.get("unverified") or [])})
+    facts = store.list("facts", where=[("symbol", "==", sym)], order_by="extracted", limit=100)
+    for f in facts:
+        f["source_label"] = source_label(f"fact:{f.get('filing_id') or ''}") if f.get("filing_id") else (f.get("source_type") or "")
+    history = store.list("memo_history", where=[("symbol", "==", sym)], order_by="written", limit=10)
+    comments = sorted((c for c in store.list("comments", where=[("symbol", "==", sym)]) if not c.get("hidden")),
+                      key=lambda c: c.get("at") or "", reverse=True)
+    idea = next((r for r in store.list("idea_log", where=[("symbol", "==", sym)]) if not r.get("dropped")), None)
+    data["facts"] = facts
+    return render(request, "stock.html", nav="/stock", sym=sym, **data, stage_labels={a: lbl for a, lbl, _ in STAGES},
+                  rule_labels=RULE_LABELS, msg=msg or request.query_params.get("msg", ""), journey=journey,
+                  stage_names=stage_names, scenarios=scenarios, price=price, families=families,
+                  redteam=store.get("redteam", sym), history=history, comments=comments, me=current_user(request),
+                  sources=_sources(store, sym), idea=idea, stock_title=score.get("name") or data["cand"].get("name") or data["fund"].get("name"))
 
 
 @app.post("/stock/{symbol}/run/{agent_id}")
@@ -971,16 +1252,16 @@ async def research_comment(request: Request, symbol: str):
     text = str(form.get("text") or "").strip()[:COMMENT_MAX]
     user = current_user(request)
     if not text:
-        return back(f"/research/{sym}#views", "Write something first")
+        return back(f"/stock/{sym}#views", "Write something first")
     today = now_iso()[:10]
     mine = [c for c in store.list("comments", where=[("user", "==", user)]) if (c.get("at") or "")[:10] == today]
     if len(mine) >= COMMENTS_PER_DAY:
-        return back(f"/research/{sym}#views", f"Daily limit of {COMMENTS_PER_DAY} comments reached")
+        return back(f"/stock/{sym}#views", f"Daily limit of {COMMENTS_PER_DAY} comments reached")
     stamp = now_iso()
     cid = f"{sym}-{stamp}-{uuid.uuid4().hex[:6]}"
     store.set("comments", cid, {"symbol": sym, "user": user, "text": text, "at": stamp,
                                 "role": getattr(request.state, "role", None) or "admin"})
-    return back(f"/research/{sym}#views", "Thanks, your view is saved")
+    return back(f"/stock/{sym}#views", "Thanks, your view is saved")
 
 
 @app.post("/research/{symbol}/comment/{cid}/hide")
@@ -992,7 +1273,7 @@ def research_comment_hide(request: Request, symbol: str, cid: str):
     if not c or not (can_act(request) or c.get("user") == user):
         raise HTTPException(403, NOT_ALLOWED_CHANGE)
     store.set("comments", cid, {"hidden": True, "hidden_by": user, "hidden_at": now_iso()}, merge=True)
-    return back(f"/research/{symbol.upper()}#views", "Comment removed")
+    return back(f"/stock/{symbol.upper()}#views", "Comment removed")
 
 
 @app.get("/settings", response_class=HTMLResponse)
