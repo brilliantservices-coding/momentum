@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block body %}
+<h1>v2 vs v3 scores</h1>
+<p class="sub">Scoring v3 runs beside v2 for comparison: business model and stage from the numbers, family weights tilted by stage (at most 5 points), governance from data, unverified families at 35% of their weight, and red flags that are normal for the business model counted as soft. v2 still decides tiers and buy tickets. Recalculate scores on the Research page refreshes both without AI calls.</p>
+
+<div class="kpis">
+<div class="kpi"><strong>{{ summary.n }}</strong><span>analysed stocks with both scores</span></div>
+<div class="kpi"><strong>{{ summary.tier_changed }}</strong><span>tier differs</span></div>
+<div class="kpi"><strong>{{ '%.1f'|format(summary.median_v2) if summary.median_v2 is not none else '–' }} → {{ '%.1f'|format(summary.median_v3) if summary.median_v3 is not none else '–' }}</strong><span>median score v2 → v3</span></div>
+<div class="kpi"><strong>{{ summary.max_v2 if summary.max_v2 is not none else '–' }} → {{ summary.max_v3 if summary.max_v3 is not none else '–' }}</strong><span>best score v2 → v3</span></div>
+</div>
+
+<div class="cols2">
+<div><h2>Tiers: v2 (rows) → v3 (columns)</h2><div class="card tablewrap"><table><tr><th></th>{% for t in tiers %}<th class="num">{{t}}</th>{% endfor %}</tr>
+{% for a in tiers %}<tr><th>{{a}}</th>{% for b in tiers %}<td class="num{{ ' small' if not matrix[a][b] }}">{% if a == b %}<strong>{{matrix[a][b]}}</strong>{% else %}{{ matrix[a][b] or '·' }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</table></div></div>
+<div><h2>Stages{{ info('stage') }}</h2><div class="card"><p class="small" style="margin:0">{% for s, n in stages %}{{s}}: <strong>{{n}}</strong>{{ ' · ' if not loop.last }}{% endfor %}</p></div></div>
+</div>
+
+<div class="toolbar"><h2 style="margin:0">Biggest differences</h2>
+<div class="row"><a class="chip{{ ' on' if not show }}" href="/compare">All</a><a class="chip{{ ' on' if show == 'tier' }}" href="/compare?show=tier">Tier differs</a></div></div>
+{% if rows %}<div class="tablewrap"><table><tr><th>Company</th><th class="num">v2</th><th class="num">v3</th><th class="num">Change</th><th>Stage</th><th>Business model</th></tr>
+{% for r in rows %}<tr><td class="nowrap">{{ stock_name(r.id, r.name) }}</td>
+<td class="num">{{r.score}} <span class="tierbadge sm t{{r.tier}}">{{r.tier}}</span></td>
+<td class="num">{{r.score_v3}} <span class="tierbadge sm t{{r.tier_v3}}">{{r.tier_v3}}</span></td>
+<td class="num {{ 'tick' if r.diff > 0 else 'cross' if r.diff < 0 else '' }}">{{ '%+.1f'|format(r.diff) }}</td>
+<td>{{r.stage}}</td><td class="small">{{r.model}}</td></tr>{% endfor %}</table></div>
+{% set pager_qs = ('show=' ~ show ~ '&') if show else '' %}{% include "_pager.html" %}
+{% else %}<p class="small">No v3 scores yet. Run Recalculate scores on the Research page.</p>{% endif %}
+{% endblock %}

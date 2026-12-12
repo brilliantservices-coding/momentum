@@ -79,7 +79,33 @@ def quant_bis(m: dict, pct: dict | None = None, triggers: list | None = None) ->
     return {"total": round(total, 1), "components": pts, "coverage": len(have)}
 
 
-def pass1(m: dict, pct: dict | None = None, triggers: list | None = None) -> dict:
+# Liquidity gate scaled by market cap (Shreyas, 12 Dec 2026): minimum average daily traded value in ₹ lakh.
+# (market cap up to, ₹ cr; minimum lakh/day); above the last band, LIQUIDITY_LARGE_LAKH. Settings can override.
+LIQUIDITY_BANDS = ((1000, 25), (5000, 50))
+LIQUIDITY_LARGE_LAKH = 100
+
+
+def liquidity_bands(cfg: dict | None = None) -> tuple:
+    """((cap_cr, lakh), ...) plus the large-cap minimum, from Settings when set."""
+    c = cfg or {}
+    try:
+        bands = ((float(c.get("liq_small_cap_cr") or 1000), float(c.get("liq_small_lakh") or 25)),
+                 (float(c.get("liq_mid_cap_cr") or 5000), float(c.get("liq_mid_lakh") or 50)))
+        return bands, float(c.get("liq_large_lakh") or LIQUIDITY_LARGE_LAKH)
+    except (TypeError, ValueError):
+        return LIQUIDITY_BANDS, LIQUIDITY_LARGE_LAKH
+
+
+def liquidity_min_cr(mcap, bands=None) -> float:
+    """Minimum average daily traded value (₹ cr) for a company of this size."""
+    bands, large = bands or (LIQUIDITY_BANDS, LIQUIDITY_LARGE_LAKH)
+    for cap, lakh in bands:
+        if mcap is not None and mcap < cap:
+            return lakh / 100
+    return large / 100
+
+
+def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquidity=None) -> dict:
     """Returns {rule: True|False|None}, gates, the two lanes and an overall verdict for one company.
 
     Strategy v2: sector-aware and relative. Each stock is also judged against its own industry (pct holds
@@ -154,7 +180,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None) -> dic
     mcap, liq = g("mcap"), g("avg_traded_value_cr")
     gates = {
         "mcap_range": None if mcap is None else bool(mcap >= 500),  # floor only: no upper limit
-        "liquidity": None if liq is None else bool(liq >= 1),
+        "liquidity": None if liq is None else bool(liq >= liquidity_min_cr(mcap, liquidity)),
         **early_rejects(m),
     }
     gates_ok = all(v is not False for v in gates.values())
@@ -415,7 +441,7 @@ def tier_gates(score: dict, confidence: str, conv: dict, base_multiple, hard_fla
 
 
 def conviction(families: dict, hard_flags: int = 0, soft_flags: int = 0, unverified=(), weights=None,
-               partial=()) -> dict:
+               partial=(), unverified_share: float = UNVERIFIED_SHARE) -> dict:
     """families: {name: points awarded (0..weight)}; unverified: families with no usable evidence; partial:
     families scored from too little data to count as strong (the governance floor below 50% coverage).
 
@@ -426,13 +452,13 @@ def conviction(families: dict, hard_flags: int = 0, soft_flags: int = 0, unverif
     """
     weights = weights or WEIGHTS
     unv = sorted(k for k in set(unverified) if k in weights)
-    pts = {k: (UNVERIFIED_SHARE * w if k in unv else max(0.0, min(float(families.get(k) or 0), w)))
+    pts = {k: (unverified_share * w if k in unv else max(0.0, min(float(families.get(k) or 0), w)))
            for k, w in weights.items()}
     total = sum(pts.values())
     strong = sum(1 for k, w in weights.items() if k not in unv and k not in partial and pts[k] >= STRONG_SHARE * w)
     notes = []
     if unv:
-        notes.append(f"unverified (half weight): {', '.join(unv)}")
+        notes.append(f"unverified ({unverified_share:.0%} of weight): {', '.join(unv)}")
     if strong >= 5:
         total += 5
         notes.append("agreement bonus +5 (5+ families at 60%+ of weight)")
@@ -463,7 +489,7 @@ RULE_LABELS = {"growth": "Growth (3y sales CAGR 15%+, quarterly YoY 25%+, top qu
                "balance_sheet": "Balance sheet (net debt / EBITDA under 2, dilution under 10%)",
                "promoter": "Promoter (holding 40%+, pledge under 5%, not selling)",
                "valuation": "Valuation (P/E at most 1.5x growth)", "working_capital": "Working capital (debtor days not rising)"}
-GATE_LABELS = {"mcap_range": "Market cap ₹500 cr+", "liquidity": "Liquidity ₹1 cr+/day traded",
+GATE_LABELS = {"mcap_range": "Market cap ₹500 cr+", "liquidity": "Liquidity (₹25 lakh/day under ₹1,000 cr market cap, ₹50 lakh to ₹5,000 cr, ₹1 cr above; Settings)",
                "pledge_20_or_less": "Promoter pledge 20% or less",
                "interest_coverage": "Interest coverage 2x+ (not for lenders)",
                "cfo_positive_recently": "Operating cash flow positive in at least 1 of the last 3 years (not for lenders)",

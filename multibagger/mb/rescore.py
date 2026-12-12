@@ -7,7 +7,7 @@ fingerprint moved to the revised prompt, so the analyst doesn't re-run them just
 """
 from __future__ import annotations
 
-from . import governance, inputs
+from . import governance, inputs, v3
 from .playbooks import DEFAULT_WEIGHTS
 from .rules import tier_for
 from .store import now_iso
@@ -73,6 +73,7 @@ def run(store, log=None) -> dict:
         memo = store.get("memos", sym) or {}
         fam = memo.get("families")
         if not fam:
+            v3.refresh(store, sym)  # triage: stage and model only
             continue
         rec = company_record(store, sym)
         unv = unverified_families(fam)
@@ -113,6 +114,7 @@ def run(store, log=None) -> dict:
                                  "gates": v2["gates"], "evidence_confidence_final": v2["evidence_confidence"],
                                  "governance_scored": v2["governance"]},
                   merge=True)
+        v3.refresh(store, sym)
         changed[sym] = f"{s.get('score')} ({s.get('tier')}) -> {score} ({tier})"
     store.set("control", "rescore", {"at": stamp, "rescored": len(changed), "unchanged_inputs": kept_hash})
     if log:

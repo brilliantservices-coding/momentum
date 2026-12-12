@@ -244,6 +244,7 @@ def reinvestment(ebit: list, capex: list, dep: list, ppe: list, cwip: list, inc_
     if rate is not None and inc_roce is not None:
         funded = max(-50.0, min(rate / 100 * max(min(inc_roce, 100.0), -100.0), 100.0))
     return {"reinvestment_rate": rate, "cwip_to_net_block": None if w is None or not p or p <= 0 else 100 * w / p,
+            "capex_to_depreciation": abs(cx) / abs(d) if cx is not None and d else None,
             "capex_cr": _cr(abs(cx)) if cx is not None else None, "reinvestment_growth": funded}
 
 

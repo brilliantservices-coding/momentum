@@ -5,7 +5,7 @@ red-flag overrides and tier are computed here by the strategy's rules, not by th
 """
 from __future__ import annotations
 
-from .. import governance, inputs, llm, requests
+from .. import governance, inputs, llm, requests, v3
 from ..scoring import score_memo
 from ..playbooks import VERSION as PLAYBOOK_VERSION
 from ..store import now_iso
@@ -286,6 +286,7 @@ def run(store, log) -> dict:
                 "evidence_confidence_final": v2["evidence_confidence"], "gates": v2["gates"], "written": stamp}
         store.set("memos", sym, memo)
         store.set("memo_history", f"{sym}-{stamp}", memo)
+        v3.refresh(store, sym)
         results[sym] = f"{score['score']} ({score['tier']})"
         requests.finish(store, "analyst", [sym], results[sym])
         log.info("%s: %s tier %s", sym, score["score"], score["tier"])
@@ -307,6 +308,7 @@ def run(store, log) -> dict:
             log.error("%s triage: %s", c["id"], exc)
             continue
         store.set("scores", c["id"], doc)
+        v3.refresh(store, c["id"])
         triaged[c["id"]] = doc["triage_score"]
         log.info("%s: triage %s%s", c["id"], doc["triage_score"],
                  " (moves to full analysis)" if doc["triage_score"] >= PROMOTE_AT else "")

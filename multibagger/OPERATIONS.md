@@ -291,6 +291,25 @@ without cash (-2, or -0.5 for developers, shipyards, defence and holding compani
   Yahoo run refetches every stock in full).
 - Research → Recalculate scores applies the floor to existing memos without LLM calls.
 
+### Scoring v3 beside v2 (stage and business model)
+
+`mb/v3.py` gives each analysed stock a business model (from its playbook, overridden by industry words: defence,
+EPC and shipyards are order-book; utilities and transmission are regulated) and a stage from its numbers
+(cyclical peak, turnaround, investing, inflecting, compounding, mature, else unclear). The stage tilts the family
+weights by at most 5 points (governance never lower). v3 then rescales the v2 family points to those weights,
+uses the governance floor, counts unverified families at 35%, softens red flags that are normal for the model
+(profit without cash for order-book and real estate; CWIP jump for investing manufacturers), and caps investing
+or turnaround stocks at tier C without documented demand or with interest cover under 3.
+
+- Stored on scores/ as score_v3, tier_v3, stage, model, stage_why. v2 still decides tiers and buy tickets.
+- Shown on the stock page, as an optional "v3 column" on Ideas, and on Operate → "v2 vs v3 scores" (/compare).
+- Refreshed by the analyst, the red team and Research → Recalculate scores (no AI calls).
+
+### Liquidity gate by market cap
+
+Minimum average daily traded value: ₹25 lakh under ₹1,000 cr market cap, ₹50 lakh to ₹5,000 cr, ₹1 cr above.
+The bands are Settings values (liq_*), applied from the next screen.
+
 ### Per-stock stages
 
 Every stock has a page at `/stock/<SYMBOL>` (click a symbol on the Watchlist or Funnel): each stage, what is

@@ -46,6 +46,9 @@ def run(store, log) -> dict:
     hard = {a["symbol"] for a in store.list("alerts", where=[("severity", "==", "hard"), ("status", "==", "open")])}
     pct = percentiles(funds)  # always over everyone, so a one-stock re-screen keeps its peer ranking
     trig = recent_triggers(store)
+    from .. import llm
+    from ..rules import liquidity_bands
+    liq = liquidity_bands(llm.get_settings(store))
     analysed_bis = {x["id"]: x.get("bis") for x in store.list("scores") if x.get("bis")}
     stamp, docs, passed = now_iso(), {}, 0
     previous = {c["id"] for c in store.list("candidates", where=[("passed", "==", True)])}
@@ -53,7 +56,7 @@ def run(store, log) -> dict:
         sym = f["id"]
         if only and sym not in only:
             continue
-        res = pass1(f, pct.get(sym), trig.get(sym))
+        res = pass1(f, pct.get(sym), trig.get(sym), liq)
         res["pass1_passed"] = res["passed"]
         if analysed_bis.get(sym):  # the analyst's Business Inflection Score, once it exists, also ranks the queue
             res["research_priority"] = round(res["research_priority"] + 0.3 * float(analysed_bis[sym]), 1)

@@ -630,7 +630,7 @@ def _funnel_line(store, cands=None, scores=None, n_ideas=None) -> list:
 # Only the fields the summary pages use, so whole-collection reads stay small.
 CAND_FIELDS = ("name", "passed", "blocked_by", "lane", "industry", "mcap")
 SCORE_FIELDS = ("name", "tier", "depth", "score", "previous_score", "bis", "base_multiple", "evidence_confidence",
-                "redteam_needed", "analysed", "written")
+                "redteam_needed", "analysed", "written", "score_v3", "tier_v3", "stage", "model")
 
 
 def _ideas_build() -> dict:
@@ -663,6 +663,7 @@ def _ideas_build() -> dict:
                      "about": _short(m.get("company_primer"), 220), "risk": _short((m.get("key_risks") or [None])[0], 140),
                      "watch": _short(watch, 140), "since": since.get(sym),
                      "redteam": "waiting" if sc.get("redteam_needed") else ("done" if sym in redteamed else None),
+                     "score_v3": sc.get("score_v3"), "tier_v3": sc.get("tier_v3"), "stage": sc.get("stage"),
                      "written": m.get("written") or sc.get("analysed")})
     rows.sort(key=lambda r: (TIER_ORDER[r["tier"]], -(r["score"] or 0)))
     ideas = [r for r in rows if r["base"] is None or r["base"] >= PRICE_AHEAD]
@@ -731,7 +732,7 @@ def _ideas(store=None) -> dict:
 
 
 @app.get("/ideas", response_class=HTMLResponse)
-def ideas(request: Request, view: str = "", lane: str = ""):
+def ideas(request: Request, view: str = "", lane: str = "", v3: str = ""):
     data = dict(_ideas())
     if lane in ("compounder", "inflection"):  # a stock in both lanes shows under each
         data["ideas"] = [r for r in data["ideas"] if (r.get("lane") or "") in (lane, "both")]
@@ -739,7 +740,7 @@ def ideas(request: Request, view: str = "", lane: str = ""):
         lane = ""
     changes = cached("changes", _changes_build)
     return render(request, "ideas.html", nav="/ideas", view="cards" if view == "cards" else "table", lane=lane,
-                  changes=changes[:6], n_changes=len(changes), **data)
+                  changes=changes[:6], n_changes=len(changes), show_v3=bool(v3), **data)
 
 
 @app.get("/changes", response_class=HTMLResponse)
@@ -1181,6 +1182,50 @@ def research(request: Request, msg: str = "", page: int = 1):
                   facts=store.count("facts"), rescore=store.get("control", "rescore"), msg=msg)
 
 
+def _v3_labels():
+    from mb import v3
+    return v3.STAGES, v3.MODELS
+
+
+@app.get("/compare", response_class=HTMLResponse)
+def compare_v2_v3(request: Request, show: str = "", page: int = 1):
+    """Owner view: where scoring v3 (run beside v2) disagrees with v2, to decide when to switch."""
+    if not can_act(request):
+        raise HTTPException(403)
+    from mb import v3
+    store = get_store()
+    rows = []
+    for sc in store.list("scores", fields=SCORE_FIELDS):
+        if sc.get("depth") == "triage" or sc.get("score_v3") is None:
+            continue
+        d = round(float(sc["score_v3"]) - float(sc.get("score") or 0), 1)
+        rows.append({"id": sc["id"], "name": sc.get("name"), "score": sc.get("score"), "tier": sc.get("tier"),
+                     "score_v3": sc["score_v3"], "tier_v3": sc.get("tier_v3"), "diff": d,
+                     "stage": v3.STAGES.get(sc.get("stage"), sc.get("stage") or "–"),
+                     "model": v3.MODELS.get(sc.get("model"), sc.get("model") or "–")})
+    tiers = ["A", "B", "C", "Research", "Reject"]
+    matrix = {a: {b: 0 for b in tiers} for a in tiers}
+    stages: dict[str, int] = {}
+    for r in rows:
+        if r["tier"] in matrix and r["tier_v3"] in matrix:
+            matrix[r["tier"]][r["tier_v3"]] += 1
+        stages[r["stage"]] = stages.get(r["stage"], 0) + 1
+    import statistics
+    summary = {"n": len(rows), "tier_changed": sum(r["tier"] != r["tier_v3"] for r in rows),
+               "median_v2": statistics.median([float(r["score"] or 0) for r in rows]) if rows else None,
+               "median_v3": statistics.median([float(r["score_v3"]) for r in rows]) if rows else None,
+               "max_v2": max((float(r["score"] or 0) for r in rows), default=None),
+               "max_v3": max((float(r["score_v3"]) for r in rows), default=None)}
+    if show == "tier":
+        rows = [r for r in rows if r["tier"] != r["tier_v3"]]
+    rows.sort(key=lambda r: (-abs(r["diff"]), r["id"]))
+    total = len(rows)
+    rows, page, pages = _page(rows, page)
+    return render(request, "compare.html", nav="/compare", rows=rows, matrix=matrix, tiers=tiers,
+                  stages=sorted(stages.items(), key=lambda x: -x[1]), summary=summary, show=show, total=total,
+                  page=page, pages=pages, page_size=PAGE_SIZE)
+
+
 @app.post("/research/rescore")
 def research_rescore(request: Request):
     """Recomputes every analysed stock's score under the current rules from its saved memo (no LLM calls)."""
@@ -1466,6 +1511,7 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
                   rule_labels=RULE_LABELS, msg=msg or request.query_params.get("msg", ""), journey=journey,
                   stage_names=stage_names, scenarios=scenarios, price=price, families=families,
                   gov=gov_scored or gov_live, gov_in_score=bool(gov_scored),
+                  v3_stages=_v3_labels()[0], v3_models=_v3_labels()[1],
                   redteam=store.get("redteam", sym), history=history, comments=comments, me=current_user(request),
                   sources=_sources(store, sym), idea=idea, stock_title=score.get("name") or data["cand"].get("name") or data["fund"].get("name"))
 
@@ -1578,7 +1624,10 @@ def settings_save(request: Request, provider: str = Form(...), model: str = Form
                   redteam_per_run: int = Form(50), min_rules_met: int = Form(5),
                   analyst_deep_count: int = Form(40), analyst_light_count: int = Form(80),
                   analyst_redo_days: int = Form(14), triage_model: str = Form("claude-sonnet-5-5"),
-                  extraction_model: str = Form("claude-haiku-5-5"), pipeline_auto: str = Form("")):
+                  extraction_model: str = Form("claude-haiku-5-5"), pipeline_auto: str = Form(""),
+                  liq_small_cap_cr: float = Form(1000), liq_small_lakh: float = Form(25),
+                  liq_mid_cap_cr: float = Form(5000), liq_mid_lakh: float = Form(50),
+                  liq_large_lakh: float = Form(100)):
     if provider == "openai":
         model = (openai_model_custom or openai_model).strip()
     if provider not in llm.PROVIDERS or not llm.valid_model(provider, model) or effort not in llm.EFFORTS or \
@@ -1586,7 +1635,8 @@ def settings_save(request: Request, provider: str = Form(...), model: str = Form
             not all(1 <= n <= 200 for n in (analyst_per_run, extraction_per_run, redteam_per_run)) or \
             not 1 <= min_rules_met <= 7 or not 0 <= analyst_deep_count <= 300 or \
             not 0 <= analyst_light_count <= 500 or not 1 <= analyst_redo_days <= 90 or triage_model not in llm.MODELS or \
-            extraction_model not in llm.MODELS:
+            extraction_model not in llm.MODELS or not 0 < liq_small_cap_cr < liq_mid_cap_cr <= 1e6 or \
+            not all(0 <= x <= 10000 for x in (liq_small_lakh, liq_mid_lakh, liq_large_lakh)):
         raise HTTPException(400)
     user = current_user(request)
     get_store().set("control", "llm", {"provider": provider, "model": model, "effort": effort,
@@ -1597,6 +1647,9 @@ def settings_save(request: Request, provider: str = Form(...), model: str = Form
                                        "analyst_light_count": analyst_light_count,
                                        "analyst_redo_days": analyst_redo_days, "triage_model": triage_model,
                                        "extraction_model": extraction_model, "pipeline_auto": bool(pipeline_auto),
+                                       "liq_small_cap_cr": liq_small_cap_cr, "liq_small_lakh": liq_small_lakh,
+                                       "liq_mid_cap_cr": liq_mid_cap_cr, "liq_mid_lakh": liq_mid_lakh,
+                                       "liq_large_lakh": liq_large_lakh,
                                        "updated": now_iso(), "by": user},
                     merge=True)
     get_store().set("audit", f"{now_iso()}-llm-settings", {"at": now_iso(), "user": user, "action": "llm settings",
