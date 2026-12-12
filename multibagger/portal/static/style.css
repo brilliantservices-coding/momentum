@@ -192,3 +192,4 @@ button.busy,button[aria-busy=true]{opacity:.75;cursor:progress}
 a.busy{cursor:progress}
 body:has(#loadbar.on:not(.done)){cursor:progress}
 @media (prefers-reduced-motion:reduce){#loadbar.on{animation:none;width:60%}.spin{animation-duration:2s}}
+sup.unv{font-size:10px;color:var(--warn);margin-left:3px;font-weight:400;letter-spacing:.02em}

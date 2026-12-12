@@ -36,7 +36,7 @@
 
 <h2>Why it scores {{score.score}}{{ info('families') }}</h2>
 <div class="card fams">{% for fm in families %}
-<details class="fam"><summary><span class="fname">{{fm.key|capitalize}}{% if fm.unverified %} <span class="pill soft" title="No usable evidence: counted at half weight">unverified</span>{% endif %}</span>
+<details class="fam"><summary><span class="fname">{{fm.key|capitalize}}{% if fm.key == 'governance' %}<sup class="unv" title="Governance has no real check behind it yet: the analyst gives most stocks about 6/10 by default. Treat this score as unverified.">unverified</sup>{% endif %}{% if fm.unverified %} <span class="pill soft" title="No usable evidence: counted at half weight">unverified</span>{% endif %}</span>
 <span class="fbar"><i class="{{ 'good' if fm.share is not none and fm.share >= 0.6 else 'bad' if fm.share is not none and fm.share < 0.35 else 'mid' }}" style="width:{{ (100*fm.share)|round(0) if fm.share is not none else 0 }}%"></i></span>
 <span class="fpts">{{ fm.points if fm.points is not none else '–' }} / {{fm.weight}}</span></summary>
 {% if fm.evidence %}<ul class="small">{% for e in fm.evidence %}<li>{{e}}</li>{% endfor %}</ul>{% else %}<p class="small">No evidence noted.</p>{% endif %}</details>{% endfor %}
