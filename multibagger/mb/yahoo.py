@@ -31,6 +31,10 @@ ROWS = {
     "capex": ["Capital Expenditure", "Purchase Of PPE"],
     "depreciation": ["Depreciation And Amortization", "Depreciation Amortization Depletion", "Reconciled Depreciation"],
     "interest": ["Interest Expense", "Interest Expense Non Operating"],
+    "current_assets": ["Current Assets"],
+    "retained_earnings": ["Retained Earnings"],
+    "total_liabilities": ["Total Liabilities Net Minority Interest", "Total Liabilities"],
+    "sga": ["Selling General And Administration", "Selling General And Administrative"],
 }
 
 
@@ -124,11 +128,64 @@ def metrics(info: dict, income, balance, cashflow, quarterly=None) -> dict:
         "avg_traded_value_cr": (vol * price / CR) if vol and price else None,
         "volume_1m_avg": vol,
     }
+    rec["revenue"] = _cr(_at(rev, 0))
+    rec["m_score"] = beneish_m(rev, cogs, ar, _row(balance, "current_assets"), ppe, ta, dep, _row(income, "sga"),
+                               cl, debt, ni, ocf)
+    rec["z_score"] = altman_z(_row(balance, "current_assets"), cl, _row(balance, "retained_earnings"), ebit, ta,
+                              _row(balance, "total_liabilities"), eq, rev, info.get("marketCap"))
     rec.update(change_variables(rev, ebitda, ebit, ta, cl))
     rec.update(reinvestment(ebit, capex, dep, ppe, cwip, rec.get("incremental_roce")))
     if quarterly is not None:
         rec.update(quarterly_changes(qrev, _row(quarterly, "ebitda"), rec.get("revenue_growth_1y")))
     return {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rec.items()}
+
+
+def _ratio(a, b):
+    return None if a is None or b is None or b == 0 else a / b
+
+
+def beneish_m(rev, cogs, ar, ca, ppe, ta, dep, sga, cl, debt, ni, ocf):
+    """Beneish M-score (8 variables) from the latest year against the one before; above -1.78 suggests earnings
+    manipulation. SG&A and leverage indices default to 1 (neutral) when Yahoo lacks them. None when a core
+    input is missing."""
+    r0, r1 = _at(rev, 0), _at(rev, 1)
+    a0, a1, t0, t1 = _at(ar, 0), _at(ar, 1), _at(ta, 0), _at(ta, 1)
+    if None in (r0, r1, a0, a1, t0, t1) or r0 <= 0 or r1 <= 0 or t0 <= 0 or t1 <= 0:
+        return None
+    dsri = _ratio(a0 / r0, a1 / r1)
+    c0, c1 = _at(cogs, 0), _at(cogs, 1)
+    gmi = _ratio((r1 - c1) / r1, (r0 - c0) / r0) if None not in (c0, c1) else None
+    p0, p1, ca0, ca1 = _at(ppe, 0), _at(ppe, 1), _at(ca, 0), _at(ca, 1)
+    aqi = _ratio(1 - (ca0 + p0) / t0, 1 - (ca1 + p1) / t1) if None not in (p0, p1, ca0, ca1) else None
+    sgi = r0 / r1
+    d0, d1 = _at(dep, 0), _at(dep, 1)
+    depi = None
+    if None not in (d0, d1, p0, p1) and d0 + p0 > 0 and d1 + p1 > 0:
+        depi = _ratio(abs(d1) / (abs(d1) + p1), abs(d0) / (abs(d0) + p0))
+    s0, s1 = _at(sga, 0), _at(sga, 1)
+    sgai = _ratio(s0 / r0, s1 / r1) if None not in (s0, s1) else None
+    l0, l1 = _at(cl, 0), _at(cl, 1)
+    lvgi = None
+    if None not in (l0, l1):
+        lvgi = _ratio((l0 + (_at(debt, 0) or 0)) / t0, (l1 + (_at(debt, 1) or 0)) / t1)
+    n0, o0 = _at(ni, 0), _at(ocf, 0)
+    tata = (n0 - o0) / t0 if None not in (n0, o0) else None
+    if None in (dsri, gmi, aqi, depi, tata):
+        return None
+    return (-4.84 + 0.920 * dsri + 0.528 * gmi + 0.404 * aqi + 0.892 * sgi + 0.115 * depi
+            - 0.172 * (sgai if sgai is not None else 1.0) + 4.679 * tata - 0.327 * (lvgi if lvgi is not None else 1.0))
+
+
+def altman_z(ca, cl, re_, ebit, ta, tl, eq, rev, mcap):
+    """Altman Z-score (public companies) for the latest year; below 1.8 is the distress zone. Total
+    liabilities fall back to total assets minus equity. None when an input is missing."""
+    t, c, l, r, e, s = _at(ta, 0), _at(ca, 0), _at(cl, 0), _at(re_, 0), _at(ebit, 0), _at(rev, 0)
+    liab = _at(tl, 0)
+    if liab is None and t is not None and _at(eq, 0) is not None:
+        liab = t - _at(eq, 0)
+    if None in (t, c, l, r, e, s, liab, mcap) or t <= 0 or liab <= 0:
+        return None
+    return 1.2 * (c - l) / t + 1.4 * r / t + 3.3 * e / t + 0.6 * mcap / liab + 1.0 * s / t
 
 
 def cfo_negative_3y(ocf: list):

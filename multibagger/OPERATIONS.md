@@ -272,6 +272,25 @@ The analyst no longer writes a full memo for every qualified stock (`_context.an
 A full memo is redone when its evidence changes (new facts, documents or red flags, a 15%+ price move);
 other input changes (a new filing headline) wait until the memo is `analyst_redo_days` (default 14) old.
 
+### Governance score (computed from data)
+
+Governance points are no longer the analyst's guess (it gave most stocks about 6/10). `mb/governance.py` starts
+from 10 and deducts for: pledge above 5%/10% (-2/-3), pledge rising (-1), promoter holding down 2+ points without
+new shares (-1.5), auditor resignation (-3), qualified/adverse opinion or emphasis of matter (-3/-1), SEBI orders,
+defaults and rating downgrades (-3 each kind, max -6), contingent liabilities over 25%/50% of net worth
+(-1.5/-3), related-party transactions over 10% of revenue (-2), debtor days up 25%+ in 3 years (-1), profit
+without cash (-2, or -0.5 for developers, shipyards, defence and holding companies), Beneish M-score above -1.78
+(-2) and Altman Z below 1.8 (-1) (these four not for lenders), and ASM/GSM surveillance (-2).
+
+- A check with no data is skipped; the share of checks without data counts at the unverified share (half), so
+  a stock with no data gets 5/10, not 10 and not a default 6.
+- Under 50% of checks with data: "partly verified" on the stock page, and governance can't count as a strong family.
+- The analyst may adjust by at most 20% of the family weight (±2 of 10), only with a cited fact.
+- A red flag dismissed on the Red flags page also silences the same finding in extracted facts.
+- M-score, Z-score and latest revenue come from Yahoo statements (STMT_FIELDS bumped, so the next Friday
+  Yahoo run refetches every stock in full).
+- Research → Recalculate scores applies the floor to existing memos without LLM calls.
+
 ### Per-stock stages
 
 Every stock has a page at `/stock/<SYMBOL>` (click a symbol on the Watchlist or Funnel): each stage, what is

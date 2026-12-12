@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from .rules import (RULES_VERSION, conviction, convergence, evidence_confidence, tier_for, tier_gates)
+from .governance import points as gov_points
+from .rules import (RULES_VERSION, WEIGHTS, conviction, convergence, evidence_confidence, tier_for, tier_gates)
 
 BIS_WEIGHTS = {"demand_share": 20, "incremental_economics": 25, "reinvestment_runway": 20,
                "competitive_reinforcement": 20, "second_engine": 15}
@@ -58,8 +59,11 @@ def update_tracker(items: list | None, previous: list | None, now: datetime | No
     return out
 
 
-def score_memo(out: dict, red_flags: list, prev_memo: dict | None = None, current_price=None, weights=None) -> dict:
-    """Everything the strategy computes from one analyst answer. Returns the fields for scores/ and memos/."""
+def score_memo(out: dict, red_flags: list, prev_memo: dict | None = None, current_price=None, weights=None,
+               governance: dict | None = None) -> dict:
+    """Everything the strategy computes from one analyst answer. Returns the fields for scores/ and memos/.
+    governance: the rule-based floor (mb.governance.floor); when given, it replaces the analyst's governance
+    points, and the analyst can only move it by a capped, cited adjustment."""
     fam = out.get("families") or {}
     hard = sum(1 for a in red_flags if a.get("severity") == "hard" and a.get("status") != "dismissed")
     soft = sum(1 for a in red_flags if a.get("severity") == "soft" and a.get("status") != "dismissed")
@@ -73,7 +77,19 @@ def score_memo(out: dict, red_flags: list, prev_memo: dict | None = None, curren
             points["visibility"] = max(0.0, float(points["visibility"]) - cost)
         except (TypeError, ValueError):
             pass
-    score = conviction(points, hard, soft, unverified, weights)
+    w = weights or WEIGHTS
+    gov = None
+    partial = []
+    if governance is not None and "governance" in w:
+        gov = {**governance, **gov_points(governance, w["governance"], fam.get("governance"))}
+        points["governance"] = gov["points"]
+        unverified = [k for k in unverified if k != "governance"] + (["governance"] if gov["unverified"] else [])
+        partial = ["governance"] if gov["partly_verified"] else []
+    score = conviction(points, hard, soft, unverified, weights, partial)
+    if gov is not None and not gov["unverified"]:
+        score["notes"].append(f"governance from data: {gov['score10']}/10 on {gov['known']} of {gov['applicable']} "
+                              f"checks" + (f", analyst {gov['adjustment']:+g}" if gov["adjustment"] else "")
+                              + (" (partly verified)" if gov["partly_verified"] else ""))
     if failed_tracker:
         score["notes"].append(f"{len(failed_tracker)} failed inflection-to-earnings expectation(s): visibility "
                               f"-{min(6, FAILED_TRACKER_COST * len(failed_tracker))}")
@@ -94,4 +110,4 @@ def score_memo(out: dict, red_flags: list, prev_memo: dict | None = None, curren
             gates["a_missing"] if before == "A" else gates["b_missing"] or gates["a_missing"]))
     return {"score": score, "bis": bis(out.get("bis")), "convergence": conv, "evidence_confidence": conf,
             "gates": gates, "base_multiple": base_multiple, "inflection_tracker": tracker,
-            "rules_version": RULES_VERSION}
+            "rules_version": RULES_VERSION, "governance": gov}

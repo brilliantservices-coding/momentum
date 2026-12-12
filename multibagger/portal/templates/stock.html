@@ -36,10 +36,12 @@
 
 <h2>Why it scores {{score.score}}{{ info('families') }}</h2>
 <div class="card fams">{% for fm in families %}
-<details class="fam"><summary><span class="fname">{{fm.key|capitalize}}{% if fm.key == 'governance' %}<sup class="unv" title="Governance has no real check behind it yet: the analyst gives most stocks about 6/10 by default. Treat this score as unverified.">unverified</sup>{% endif %}{% if fm.unverified %} <span class="pill soft" title="No usable evidence: counted at half weight">unverified</span>{% endif %}</span>
+<details class="fam"><summary><span class="fname">{{fm.key|capitalize}}{% if fm.key == 'governance' %}{% if not gov_in_score %}<sup class="unv" title="This score still has the analyst's governance number. The checks below are computed from today's data and replace it at the next analysis or recalculation.">unverified</sup>{% elif gov.partly_verified %}<sup class="unv" title="Only {{gov.known}} of {{gov.applicable}} governance checks have data: the rest count at half weight, and governance can't count as a strong family.">partly verified</sup>{% endif %}{% endif %}{% if fm.unverified %} <span class="pill soft" title="No usable evidence: counted at half weight">unverified</span>{% endif %}</span>
 <span class="fbar"><i class="{{ 'good' if fm.share is not none and fm.share >= 0.6 else 'bad' if fm.share is not none and fm.share < 0.35 else 'mid' }}" style="width:{{ (100*fm.share)|round(0) if fm.share is not none else 0 }}%"></i></span>
 <span class="fpts">{{ fm.points if fm.points is not none else '–' }} / {{fm.weight}}</span></summary>
-{% if fm.evidence %}<ul class="small">{% for e in fm.evidence %}<li>{{e}}</li>{% endfor %}</ul>{% else %}<p class="small">No evidence noted.</p>{% endif %}</details>{% endfor %}
+{% if fm.key == 'governance' and gov %}<p class="small" style="margin:6px 0">Computed from data: {{gov.score10}}/10 on {{gov.known}} of {{gov.applicable}} checks{{ info('governance_floor') }}{% if gov.adjustment %}; analyst {{ '%+g'|format(gov.adjustment) }} ({{gov.reason}}){% endif %}.</p>
+<table class="small govt">{% for k, c in gov.checks.items() if c.status != 'n/a' %}<tr><td>{{c.label}}</td><td class="{{ 'bad' if c.status == 'fail' else 'good' if c.status == 'ok' else 'muted' }}">{{ {'fail': 'fails', 'ok': 'ok', 'no data': 'no data'}[c.status] }}</td><td>{{c.detail}}</td><td>{{ ('−%g'|format(c.deduction)) if c.deduction else '' }}</td></tr>{% endfor %}</table>
+{% elif fm.evidence %}<ul class="small">{% for e in fm.evidence %}<li>{{e}}</li>{% endfor %}</ul>{% else %}<p class="small">No evidence noted.</p>{% endif %}</details>{% endfor %}
 {% if score.notes %}<p class="small" style="margin:8px 0 0">{{score.notes|join(' · ')}}</p>{% endif %}
 {% if score.gates and (score.gates.a_missing or score.gates.b_missing) %}<p class="small" style="margin:6px 0 0">Tier gates not met{{ info('tier_gates') }}: {{ (score.gates.a_missing + score.gates.b_missing)|join(' · ') }}</p>{% endif %}
 </div>
