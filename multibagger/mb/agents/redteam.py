@@ -1,7 +1,7 @@
 """Red-team agent: argues the bear case for tier A/B names and anything held that is down 35%+."""
 from __future__ import annotations
 
-from .. import inputs, llm, requests
+from .. import inputs, llm, requests, v3
 from ..rules import tier_for
 from ..store import now_iso
 from ._context import GROUND_RULES, company_record, compact, per_run
@@ -89,6 +89,7 @@ def run(store, log) -> dict:
                                    "written": stamp, "inputs_hash": key})
         store.set("scores", sym, {"score": new, "tier": tier, "redteam_needed": False, "redteamed": stamp,
                                   "redteam_adjustment": new - float(s.get("score") or 0)}, merge=True)
+        v3.refresh(store, sym)
         done[sym] = f"{s.get('score')} -> {new} ({tier})"
         requests.finish(store, "redteam", [sym], done[sym])
         log.info("%s: %s", sym, done[sym])

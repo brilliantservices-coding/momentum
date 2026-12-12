@@ -7,6 +7,7 @@
 <div class="toolbar" id="ideas">
 <h2 style="margin:0">Current ideas{{ info('tier') }}</h2>
 <div class="row">{% for v,l in [("","All lanes"),("compounder","Compounder"),("inflection","Inflection")] %}<a class="chip{{ ' on' if lane==v }}" href="/ideas?lane={{v}}{{ '&view=cards' if view=='cards' }}">{{l}}</a>{% endfor %}
+{% if view != 'cards' %}<a class="chip{{ ' on' if show_v3 }}" href="/ideas?lane={{lane}}{{ '' if show_v3 else '&v3=1' }}" title="Scoring v3 runs beside v2 for comparison; v2 still decides the tier">v3 column</a>{% endif %}
 <span class="seg"><a class="{{ 'on' if view=='table' }}" href="/ideas?lane={{lane}}">Table</a><a class="{{ 'on' if view=='cards' }}" href="/ideas?view=cards&lane={{lane}}">Cards</a></span></div>
 </div>
 
@@ -23,10 +24,11 @@
 <p class="small tags">{% if r.held %}<span class="pill on">held</span>{% endif %}{% if r.redteam == 'waiting' %}<span class="pill soft">bear case pending</span>{% elif r.redteam %}<span class="pill">bear case done</span>{% endif %}<a href="/stock/{{r.id}}">Read the case →</a></p>
 </div>{% endfor %}</div>
 {% else %}
-<div class="tablewrap"><table class="ideatable"><tr><th>#</th><th>Company</th><th>Tier</th><th class="num">Score</th><th class="num">Base case 3y{{ info('base_multiple') }}</th><th>Evidence</th><th>The case in one line</th></tr>
+<div class="tablewrap"><table class="ideatable"><tr><th>#</th><th>Company</th><th>Tier</th><th class="num">Score</th>{% if show_v3 %}<th class="num">v3{{ info('stage') }}</th>{% endif %}<th class="num">Base case 3y{{ info('base_multiple') }}</th><th>Evidence</th><th>The case in one line</th></tr>
 {% for r in ideas %}<tr><td class="num small">{{loop.index}}</td><td class="nowrap">{{ stock_name(r.id, r.name) }}</td>
 <td><span class="tierbadge sm t{{r.tier}}">{{r.tier}}</span></td>
 <td class="num"><strong>{{r.score}}</strong>{% if r.move %}<br><span class="small {{'tick' if r.move > 0 else 'cross'}}">{{ '▲' if r.move > 0 else '▼' }} {{ r.move|abs }}</span>{% endif %}</td>
+{% if show_v3 %}<td class="num">{{ r.score_v3 if r.score_v3 is not none else '–' }}{% if r.tier_v3 %} <span class="tierbadge sm t{{r.tier_v3}}">{{r.tier_v3}}</span>{% endif %}{% if r.stage %}<br><span class="small">{{ r.stage|replace('_', ' ') }}</span>{% endif %}</td>{% endif %}
 <td class="num">{{ '%.1fx'|format(r.base) if r.base is not none else '–' }}</td>
 <td><span class="pill {{'on' if r.evidence=='High' else 'off' if r.evidence=='Low' else ''}}">{{r.evidence or '–'}}</span></td>
 <td>{{r.thesis or ''}}{% if r.risk %}<br><span class="small"><span class="cross">Risk:</span> {{r.risk}}</span>{% endif %}{% if r.held %} <span class="pill on">held</span>{% endif %}</td></tr>{% endfor %}

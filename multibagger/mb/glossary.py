@@ -26,6 +26,11 @@ GLOSSARY: dict[str, str] = {
                           "earnings, by when. A FAILED expectation lowers the visibility family and the score.",
     "families": "The seven parts of the conviction score: theme, financial, management, visibility, ecosystem, "
                 "valuation and governance. Weights depend on the sector playbook.",
+    "stage": "Scoring v3 (shown beside v2, which still decides tiers): each company gets a business model (capacity "
+             "manufacturer, order book, brand, services, lender...) and a stage (investing, inflecting, compounding, "
+             "mature, cyclical peak, turnaround) from its numbers. The stage tilts the family weights by at most 5 "
+             "points (an investing company weighs visibility more and today's margins less), unverified families "
+             "get 35% of their weight, and red flags that are normal for the business model count as soft.",
     "governance_floor": "Governance is computed by rules, not guessed: start at 10 and deduct for pledge, promoter "
                         "selling, auditor resignation, a qualified audit opinion, SEBI orders, defaults or rating "
                         "downgrades, large contingent liabilities or related-party sales, rising debtor days, profit "

@@ -29,7 +29,8 @@ DEFAULTS = {"provider": "subscription", "model": "claude-opus-5-5", "effort": "m
             "extraction_per_run": 50, "redteam_per_run": 50, "min_rules_met": 5,
             "analyst_deep_count": 40, "analyst_light_count": 80, "analyst_redo_days": 14,
             "triage_model": "claude-sonnet-5-5", "extraction_model": "claude-haiku-5-5",
-            "pipeline_auto": False}
+            "pipeline_auto": False, "liq_small_cap_cr": 1000, "liq_small_lakh": 25, "liq_mid_cap_cr": 5000,
+            "liq_mid_lakh": 50, "liq_large_lakh": 100}
 MODELS = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
 # USD per million tokens (input, output), first-party list prices used as an estimate.
 # Fable 5.2 uses the Fable 5.1 list price as its estimate (same tier); the subscription reports its own cost.
