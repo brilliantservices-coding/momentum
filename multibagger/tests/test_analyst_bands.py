@@ -47,7 +47,7 @@ def test_analyst_runs_by_band(env, cli):
     assert len(fake.calls) == 3 and "claude-haiku-5-5" in fake.calls[1][0] and "--effort" in fake.calls[1][0]
     t = store.get("scores", "S01")
     assert t["depth"] == "triage" and t["tier"] == "Triage" and not t["redteam_needed"]
-    assert t["triage_score"] == 78.0  # 12+16+14+12+6+7+6, +5 for five strong families
+    assert t["triage_score"] == 77.0  # 12+16+14+12+6+7 + governance floor 5 (no data), +5 for five strong families
     assert store.get("scores", "S03") is None  # tail: no call
     # Next run: nothing to do (deep unchanged, triages fresh); the 78 triages is promoted to a full memo.
     fake = cli([{**V2, "summary": "s2", "families": FAMILIES}])

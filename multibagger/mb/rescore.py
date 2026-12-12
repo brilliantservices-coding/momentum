@@ -7,7 +7,7 @@ fingerprint moved to the revised prompt, so the analyst doesn't re-run them just
 """
 from __future__ import annotations
 
-from . import inputs
+from . import governance, inputs
 from .playbooks import DEFAULT_WEIGHTS
 from .rules import tier_for
 from .store import now_iso
@@ -83,14 +83,17 @@ def run(store, log=None) -> dict:
         out = {**memo, "families": {k: {**(v or {}), "unverified": k in unv,
                                         "points": _rescale((v or {}).get("points"), old_w.get(k), new_w.get(k))}
                                     for k, v in fam.items()}}
-        v2 = score_memo(out, rec["red_flags"], memo, (rec.get("fundamentals") or {}).get("price"), weights=new_w)
+        gov = governance.from_record(rec)
+        v2 = score_memo(out, rec["red_flags"], memo, (rec.get("fundamentals") or {}).get("price"), weights=new_w,
+                        governance=gov)
         base = v2["score"]
         doc = {**{k: base[k] for k in ("families", "strong_families", "unverified", "notes")},
                "score_before_rescore": s.get("score"), "tier_before_rescore": s.get("tier"), "rescored": stamp,
                "evidence_confidence": v2["evidence_confidence"], "bis": v2["bis"]["total"],
                "convergence_passed": v2["convergence"]["passed"], "gates": v2["gates"],
                "base_multiple": v2["base_multiple"], "rules_version": v2["rules_version"],
-               "playbook": (rec.get("playbook") or {}).get("id"), "weights": base.get("weights")}
+               "playbook": (rec.get("playbook") or {}).get("id"), "weights": base.get("weights"),
+               "governance_floor": gov["score10"], "governance_coverage": gov["coverage"]}
         score, tier = base["score"], base["tier"]
         if s.get("redteamed"):
             rt = store.get("redteam", sym) or {}
@@ -107,7 +110,8 @@ def run(store, log=None) -> dict:
             kept_hash += 1
         store.set("scores", sym, doc, merge=True)
         store.set("memos", sym, {"score": base, "rescored": stamp, "convergence": v2["convergence"],
-                                 "gates": v2["gates"], "evidence_confidence_final": v2["evidence_confidence"]},
+                                 "gates": v2["gates"], "evidence_confidence_final": v2["evidence_confidence"],
+                                 "governance_scored": v2["governance"]},
                   merge=True)
         changed[sym] = f"{s.get('score')} ({s.get('tier')}) -> {score} ({tier})"
     store.set("control", "rescore", {"at": stamp, "rescored": len(changed), "unchanged_inputs": kept_hash})

@@ -26,6 +26,12 @@ GLOSSARY: dict[str, str] = {
                           "earnings, by when. A FAILED expectation lowers the visibility family and the score.",
     "families": "The seven parts of the conviction score: theme, financial, management, visibility, ecosystem, "
                 "valuation and governance. Weights depend on the sector playbook.",
+    "governance_floor": "Governance is computed by rules, not guessed: start at 10 and deduct for pledge, promoter "
+                        "selling, auditor resignation, a qualified audit opinion, SEBI orders, defaults or rating "
+                        "downgrades, large contingent liabilities or related-party sales, rising debtor days, profit "
+                        "without cash, a high Beneish M-score, a low Altman Z-score and exchange surveillance. Checks "
+                        "without data count at half weight. The analyst can move it by at most 20% of the weight, "
+                        "and only with a cited fact.",
     "unverified": "A family with no usable evidence gets half its weight and never counts as strong. Two or more "
                   "unverified families cap the stock at tier C.",
     "playbook": "The sector rule book (lender, cyclical, capital goods, consumer...) that decides which facts matter "

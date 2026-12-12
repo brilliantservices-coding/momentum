@@ -5,7 +5,7 @@ red-flag overrides and tier are computed here by the strategy's rules, not by th
 """
 from __future__ import annotations
 
-from .. import inputs, llm, requests
+from .. import governance, inputs, llm, requests
 from ..scoring import score_memo
 from ..playbooks import VERSION as PLAYBOOK_VERSION
 from ..store import now_iso
@@ -33,9 +33,16 @@ its weight (the weights differ by sector: e.g. order-book businesses weigh visib
 - management: guidance accuracy, capital allocation, execution, alignment.
 - visibility: 60% of its weight for the playbook's leading indicators + 40% for leading signals already
   converting into reported revenue and earnings.
-- ecosystem: independent customer/supplier/regulator/trade corroboration (not the company's own words).
+- ecosystem: independent customer/supplier/regulator/trade corroboration (not the company's own words). A credit
+  rating agency's rationale (source type "rating rationale") is independent: its statements on the order book,
+  customers, capacity and industry outlook count here, as do customers, suppliers or peers naming the company.
 - valuation: scenario returns on normalised earnings; full marks needs a base-case 3-year value 2.5x+.
-- governance: universal and sector-specific forensic checks.
+- governance: computed by rules from the data (governance_floor in the record: pledge, promoter selling, auditor,
+  audit opinion, SEBI/default/downgrade events, contingent liabilities, related parties, receivables, cash
+  backing, Beneish M and Altman Z, surveillance). Do not score it from scratch: give "adjustment" (at most
+  {gov_adjust} points either way, 0 if nothing to add) and "adjustment_reason" citing a specific fact the rules
+  cannot see (e.g. "AR FY26 p.112: related-party sales to promoter entity 18% of revenue"). No cited fact, no
+  adjustment.
 The record has fundamentals (including annual and quarterly change variables and reinvestment: reinvestment
 rate, capex, CWIP to net block, growth funded at the incremental return), the screen lane, the stock's
 percentiles within its industry, a numbers-only BIS, positive filing triggers, red flags, filing headlines and
@@ -88,7 +95,8 @@ Return {{"archetype": "...", "theme_id": "... or null", "primary_playbook": "...
 "valuation": {{"current_price": n or null, "bull_3y": n, "base_3y": n, "bear_3y": n, "method": "...",
 "assumed_eps_cagr": "...", "terminal_multiple": "...", "growth_duration": "..."}},
 "families": {{"theme": {{"points": n, "unverified": true|false, "evidence": ["source: claim"]}}, "financial": {{...}},
-"management": {{...}}, "visibility": {{...}}, "ecosystem": {{...}}, "valuation": {{...}}, "governance": {{...}}}},
+"management": {{...}}, "visibility": {{...}}, "ecosystem": {{...}}, "valuation": {{...}},
+"governance": {{"adjustment": n, "adjustment_reason": "source: fact, or empty", "evidence": ["source: claim"]}}}},
 "evidence_confidence": "High|Moderate|Low", "extraordinary_claims": ["claims needing more corroboration"],
 "key_risks": ["..."], "kill_criteria": ["observable condition that forces a sell"],
 "add_trim_exit": {{"add": "...", "trim": "...", "exit": "..."}},
@@ -99,7 +107,8 @@ TRIAGE_PROMPT = """Quick triage of {symbol} ({name}) for a multibagger research 
 Sector playbook: {playbook}. Judge it against its industry (percentiles given), not fixed bars, and look for an
 early inflection (accelerating growth, rising margins and incremental returns, reinvestment runway) rather than
 static quality alone. Score each signal family from 0 to its weight {weights} on what these numbers suggest; with
-no evidence on management, ecosystem or governance, give about half the weight. Be brief.
+no evidence on management or ecosystem, give about half the weight (governance is computed by rules and replaces
+your number). Be brief.
 
 Screen and numbers:
 {record}
@@ -113,6 +122,13 @@ TRIAGE_FIELDS = ("name", "sector", "industry", "mcap", "pe", "price", "sales_cag
                  "relative_growth_gap", "ebitda_margin", "margin_delta", "qtr_margin_delta", "incremental_roce",
                  "sales_to_capital_delta", "reinvestment_rate", "cwip_to_net_block", "reinvestment_growth")
 TRIAGE_REDO_DAYS = 30
+
+
+def _gov_brief(gov: dict) -> dict:
+    """The governance floor as the analyst sees it: score, coverage and each check's result."""
+    return {"score_out_of_10": gov["score10"], "checks_with_data": f"{gov['known']} of {gov['applicable']}",
+            "checks": {k: f"{c['status']}" + (f" ({c['detail']})" if c["detail"] else "")
+                       + (f" -{c['deduction']:g}" if c["deduction"] else "") for k, c in gov["checks"].items()}}
 
 
 def _days_since(stamp: str | None) -> float:
@@ -144,13 +160,23 @@ def _triage(store, c: dict, model: str) -> dict:
     out = llm.complete_json(GROUND_RULES, TRIAGE_PROMPT.format(
         symbol=sym, name=c.get("name") or f.get("name") or sym, playbook=brief(pb)["name"], weights=w,
         record=compact(rec, 8000)), agent="analyst-triage", store=store, model=model, effort="low")
-    fam = out.get("families") or {}
-    sc = conviction({k: (v.get("points") if isinstance(v, dict) else v) for k, v in fam.items()}, weights=w)
+    fam = {k: (v.get("points") if isinstance(v, dict) else v) for k, v in (out.get("families") or {}).items()}
+    gov = governance.floor(f, store.list("alerts", where=[("symbol", "==", sym)]),
+                           store.list("facts", where=[("symbol", "==", sym)]),
+                           store.list("documents", where=[("symbol", "==", sym)]), pb)
+    unv, partial = [], []
+    if "governance" in w:
+        gp = governance.points(gov, w["governance"])
+        fam["governance"] = gp["points"]
+        unv = ["governance"] if gp["unverified"] else []
+        partial = ["governance"] if gp["partly_verified"] else []
+    sc = conviction(fam, unverified=unv, weights=w, partial=partial)
     return {"symbol": sym, "name": c.get("name"), "depth": "triage", "tier": "Triage", "score": sc["score"],
             "triage_score": sc["score"], "families": sc["families"], "weights": w, "playbook": pb,
             "archetype": out.get("archetype"), "triage": {"summary": out.get("summary"), "why": out.get("why"),
                                                          "worth_full_analysis": out.get("worth_full_analysis")},
             "analysed": now_iso(), "redteam_needed": False, "model_version": model,
+            "governance_floor": gov["score10"], "governance_coverage": gov["coverage"],
             "notes": ["quick triage on the numbers only: no tier until a full analysis"]}
 
 
@@ -221,12 +247,15 @@ def run(store, log) -> dict:
             log.warning("near the job timeout: stopping here, the next run continues")
             break
         prev_memo = store.get("memos", sym) or {}
+        gov = governance.from_record(rec)
         try:
             out = llm.complete_json(GROUND_RULES, PROMPT.format(
-                symbol=sym, weights=rec["family_weights"], archetypes="; ".join(ARCHETYPES), themes=themes or "(none scored yet)",
+                symbol=sym, weights=rec["family_weights"],
+                gov_adjust=round(governance.ADJUST_SHARE * rec["family_weights"].get("governance", 10), 1),
+                archetypes="; ".join(ARCHETYPES), themes=themes or "(none scored yet)",
                 playbook=compact(rec.get("playbook"), 3000),
                 previous_tracker=compact(prev_memo.get("inflection_tracker") or [], 6000) or "[]",
-                record=compact(rec)), agent="analyst", store=store)
+                record=compact({**rec, "governance_floor": _gov_brief(gov)})), agent="analyst", store=store)
         except llm.BudgetExceeded as exc:
             stopped = "daily cap"
             log.warning("%s", exc)
@@ -235,7 +264,7 @@ def run(store, log) -> dict:
             errors[sym] = str(exc)[:300]
             log.error("%s: %s", sym, exc)
             continue
-        v2 = score_memo(out, rec["red_flags"], prev_memo, price, weights=rec["family_weights"])
+        v2 = score_memo(out, rec["red_flags"], prev_memo, price, weights=rec["family_weights"], governance=gov)
         score = v2["score"]
         stamp = now_iso()
         prev = store.get("scores", sym) or {}
@@ -249,10 +278,11 @@ def run(store, log) -> dict:
                                   "evidence_confidence": v2["evidence_confidence"], "bis": v2["bis"]["total"],
                                   "convergence_passed": v2["convergence"]["passed"], "gates": v2["gates"],
                                   "base_multiple": v2["base_multiple"], "rules_version": v2["rules_version"],
+                                  "governance_floor": gov["score10"], "governance_coverage": gov["coverage"],
                                   "model_version": cfg.get("model"),
                                   "playbook_version": PLAYBOOK_VERSION})
         memo = {"symbol": sym, **out, "inflection_tracker": v2["inflection_tracker"], "score": score,
-                "bis_scored": v2["bis"], "convergence": v2["convergence"],
+                "bis_scored": v2["bis"], "convergence": v2["convergence"], "governance_scored": v2["governance"],
                 "evidence_confidence_final": v2["evidence_confidence"], "gates": v2["gates"], "written": stamp}
         store.set("memos", sym, memo)
         store.set("memo_history", f"{sym}-{stamp}", memo)
