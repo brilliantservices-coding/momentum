@@ -268,6 +268,23 @@ def _extract(store, pending: list[dict]) -> int:
     return len(facts)
 
 
+KIND_ORDER = ("concall", "transcript", "presentation", "investor", "ppt", "annual", "result", "rating")
+
+
+def _doc_order(store, docs: list[str]) -> list[str]:
+    """Documents in the order they change decisions: the download list's order (requested, ideas, score 50+, then
+    research priority), other stocks after; within a stock the newest concall first, then the presentation, the
+    annual report, results and the rating."""
+    wanted = (store.get("control", "docs_wanted") or {}).get("symbols") or []
+    rank = {s: i for i, s in enumerate(wanted)}
+
+    def key(path):
+        sym, name = path.split("/")[-2].upper(), path.rsplit("/", 1)[-1].lower()
+        k = next((i for i, w in enumerate(KIND_ORDER) if w in name), len(KIND_ORDER))
+        return (rank.get(sym, len(rank)), sym, k, "".join(chr(255 - ord(ch)) for ch in name[:40]))  # newest name first
+    return sorted(docs, key=key)
+
+
 def _extract_one_by_one(store, chunk: list[dict], log) -> tuple[int, int]:
     """After a batch fails: each filing on its own, so one bad filing doesn't block the rest. A filing that has
     now failed FAIL_LIMIT times is marked done with a note and listed for a manual look."""
@@ -301,6 +318,7 @@ def run(store, log) -> dict:
     only = inputs.only_symbols()
     asked = only or set(requests.queued(store, "extraction"))
     docs = [p for p in get_blob().list(DOC_INBOX) if p.count("/") >= 3 and (not only or p.split("/")[-2].upper() in only)]
+    docs = _doc_order(store, docs)
     bands = analyst_bands(store)
     deep = sorted((s for s, b in bands.items() if b["band"] == "deep"), key=lambda s: bands[s].get("rank") or 1e9)
     ranked = sorted(asked) + [s for s in deep if s not in asked and not only]

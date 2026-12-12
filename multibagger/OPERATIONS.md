@@ -167,8 +167,14 @@ shows the reason ("Rej" column, "fails ..." in Stopped because). Missing data ne
 
 ### Company documents (annual reports, presentations, concall transcripts)
 
-The screener writes `docs/wanted.json` to the bucket: the top 50 qualified stocks, with the documents already
-on file. The desktop task downloads, for each, the latest annual report, investor presentation and concall
+The screener writes `docs/wanted.json` to the bucket: up to 100 stocks (`MB_DOCS_WANTED`) where documents change a
+decision, in this order: requested on their page, current ideas (tier A-C), stocks scoring 50+, then deep-band stocks by
+research priority. Stocks that failed the screen, have an open hard red flag or aren't in the analyst's deep band are
+left out. Each stock has `priority`, a `need` list of only the missing or stale kinds (annual report for the latest
+financial year, concall and presentation for the latest quarter, a rating within 12 months; ideas want all four,
+score 50+ the annual report, concall and rating) and `transcript_urls`: recent exchange transcript filings for the PC
+to download directly. A stock with nothing needed is not listed. Extraction reads the inbox in the same order, the
+newest concall first. Read documents can be opened or downloaded from the stock page (`/stock/<SYM>/docs/<file>`). The desktop task downloads, for each, the latest annual report, investor presentation and concall
 transcript into `gs://mb-<project>-raw/inbox/docs/<SYMBOL>/` named `<type>-<period>.pdf`, where the type is one
 of `annual-report`, `presentation`, `concall`, `results`, `rating` (e.g. `concall-Q2FY27.pdf`). The extraction
 agent reads each once (up to 80 pages / 120k characters, one model call), saves the facts (annual reports and

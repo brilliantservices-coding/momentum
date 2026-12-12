@@ -1255,7 +1255,30 @@ def _sources(store, sym: str) -> dict:
             "filings_unread": len(filings) - len(read) - len(skipped),
             "latest_filing": max((f.get("date") or f.get("ingested") or "" for f in filings), default=""),
             "docs": kinds, "docs_read": len(docs), "on_list": on_list, "list_updated": wanted.get("updated"),
+            "read_list": sorted(({"name": (d.get("file") or "").rsplit("/", 1)[-1], "kind": d.get("kind"),
+                                  "facts": d.get("facts"), "extracted": d.get("extracted"), "note": d.get("note"),
+                                  "grade": d.get("source_grade")} for d in docs if d.get("file")),
+                                key=lambda d: d.get("extracted") or "", reverse=True),
             "request": req, "report_updated": report.get("updated"), "reported": bool(rep)}
+
+
+@app.get("/stock/{symbol}/docs/{name}")
+def stock_document(symbol: str, name: str, download: int = 0):
+    """A company document the analysis read, from the bucket (docs/<SYMBOL>/). They are public filings, so viewers
+    can open them too."""
+    from fastapi.responses import Response
+    sym = symbol.upper()
+    if not re.fullmatch(r"[A-Za-z0-9&._@ ()+-]{1,200}", name) or ".." in name or not re.fullmatch(r"[A-Z0-9&._-]{1,30}", sym):
+        raise HTTPException(404, "No such document")
+    data = get_blob().get(f"docs/{sym}/{name}")
+    if data is None:
+        raise HTTPException(404, "No such document")
+    low = name.lower()
+    kind = ("application/pdf" if low.endswith(".pdf") else "text/plain; charset=utf-8" if low.endswith((".txt", ".md"))
+            else "application/octet-stream")
+    how = "attachment" if download else "inline"
+    return Response(data, media_type=kind, headers={"Content-Disposition": f'{how}; filename="{quote(name)}"',
+                                                    "Cache-Control": "private, max-age=3600"})
 
 
 def _stock_stages(store, sym: str) -> dict:
@@ -1549,7 +1572,7 @@ def settings_save(request: Request, provider: str = Form(...), model: str = Form
                   redteam_per_run: int = Form(50), min_rules_met: int = Form(5),
                   analyst_deep_count: int = Form(40), analyst_light_count: int = Form(80),
                   analyst_redo_days: int = Form(14), triage_model: str = Form("claude-sonnet-5-5"),
-                  extraction_model: str = Form("claude-sonnet-5-5"), pipeline_auto: str = Form("")):
+                  extraction_model: str = Form("claude-haiku-5-5"), pipeline_auto: str = Form("")):
     if provider == "openai":
         model = (openai_model_custom or openai_model).strip()
     if provider not in llm.PROVIDERS or not llm.valid_model(provider, model) or effort not in llm.EFFORTS or \
