@@ -15,7 +15,7 @@
 {% if is_idea and idea %}<em>idea since {{idea.since|ist('%d %b %Y')}}</em>{% elif ahead %}<em>watched, not proposed</em>{% endif %}</div>
 <div><span>Score{{ info('score') }}</span><strong>{{ score.score if score.score is not none else (score.triage_score ~ ' (triage)' if score.triage_score is not none else '–') }}{% if score.previous_score is number and score.score is number and score.previous_score != score.score %} <small class="{{'tick' if score.score > score.previous_score else 'cross'}}">{{ '▲' if score.score > score.previous_score else '▼' }} {{ (score.score - score.previous_score)|abs|round(1) }}</small>{% endif %}</strong></div>
 <div><span>3-year value vs price{{ info('base_multiple') }}</span><strong>{% if scenarios.base is not none %}{{ '%.1fx'|format(scenarios.bear) if scenarios.bear is not none else '–' }} / {{ '%.1fx'|format(scenarios.base) }} / {{ '%.1fx'|format(scenarios.bull) if scenarios.bull is not none else '–' }}{% else %}–{% endif %}</strong><em>bear / base / bull</em></div>
-<div><span>Evidence{{ info('evidence_confidence') }}</span><strong>{{ score.evidence_confidence or '–' }}</strong><em>{{facts|length}} facts · {{sources.docs_read}} documents read</em></div>
+<div><span>Evidence{{ info('evidence_confidence') }}</span><strong>{{ score.evidence_confidence or '–' }}</strong><em>{{facts|length}} facts · <a href="#sources">{{sources.docs_read}} document{{ '' if sources.docs_read == 1 else 's' }} read</a></em></div>
 <div><span>Last reviewed</span><strong>{{ memo.written|ist('%d %b %Y') if memo.written else (score.analysed|ist('%d %b %Y') if score.analysed else '–') }}</strong></div>
 </section>
 
@@ -58,7 +58,12 @@
 {% if memo.recent_history %}<p class="small" style="margin:0">{{memo.recent_history|cite}}</p>{% elif history|length <= 1 %}<p class="small" style="margin:0">{{ 'First memo; nothing to compare yet.' if memo else 'No memo yet.' }}</p>{% endif %}
 {% if alerts %}<p class="small" style="margin:8px 0 0">Open red flags: {% for a in alerts %}<span class="pill {{a.severity}}" title="{{a.detail}}">{{a.rule|flag}}</span> {% endfor %}</p>{% endif %}
 </div></div>
-<div><h2>Based on</h2><div class="card">
+<div id="sources"><h2>Based on</h2><div class="card">
+{% if sources.read_list %}<h3 style="margin:0 0 6px;font-size:14px">Documents read</h3>
+<ul class="srcs">{% for d in sources.read_list %}<li><a href="/stock/{{sym}}/docs/{{d.name|urlencode}}" target="_blank" rel="noopener">{{d.name}}</a>
+<span class="small">· {{d.kind}}{% if d.facts is not none %} · {{d.facts}} facts{% endif %}{% if d.extracted %} · read {{d.extracted|ist('%d %b %Y')}}{% endif %}</span>
+<a class="small" href="/stock/{{sym}}/docs/{{d.name|urlencode}}?download=1" title="Download">⤓</a></li>{% endfor %}</ul>
+<h3 style="margin:12px 0 6px;font-size:14px">Coverage</h3>{% endif %}
 <ul class="srcs">{% for d in sources.docs %}<li><span class="pill {{'on' if d.state=='read' else 'soft' if d.state in ('waiting','filing') else 'off' if d.state in ('unavailable','unreadable') else ''}}">{{ {'read':'read','waiting':'waiting','filing':'filed','unavailable':'not available','not_fetched':'not fetched','unreadable':'unreadable'}[d.state] }}</span> {{d.label}}{% if d.detail %} <span class="small">· {{d.detail}}</span>{% endif %}</li>{% endfor %}
 <li><span class="pill">{{sources.filings_read}} of {{sources.filings}}</span> exchange filings read</li></ul>
 {% if docs_waiting %}<p class="small">Waiting to be read: {% for d in docs_waiting %}{{d.rsplit('/',1)[-1]}}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}

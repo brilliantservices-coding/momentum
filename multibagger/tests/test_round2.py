@@ -210,7 +210,7 @@ def test_extraction_skips_routine_old_and_duplicate(env, cli):
     out = extraction.run(store=store, log=LOG)
     assert out["documents"] == 1 and out["skipped_routine_or_old"] == 2
     assert store.get("filings", "r1")["skipped"] == "routine notice" and "older" in store.get("filings", "o1")["skipped"]
-    assert "claude-sonnet-5-5" in fake.calls[0][0]  # extraction model, not the main model
+    assert "claude-haiku-5-5" in fake.calls[0][0]  # extraction model, not the main model
     calls = len(fake.calls)
     blob.put("inbox/docs/ALPHA/concall-Q2FY27-copy.txt", b"Guided 25% volume growth.")  # same file, new name
     out = extraction.run(store=store, log=LOG)

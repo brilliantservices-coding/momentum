@@ -33,7 +33,9 @@ its weight (the weights differ by sector: e.g. order-book businesses weigh visib
 - management: guidance accuracy, capital allocation, execution, alignment.
 - visibility: 60% of its weight for the playbook's leading indicators + 40% for leading signals already
   converting into reported revenue and earnings.
-- ecosystem: independent customer/supplier/regulator/trade corroboration (not the company's own words).
+- ecosystem: independent customer/supplier/regulator/trade corroboration (not the company's own words). A credit
+  rating agency's rationale (source type "rating rationale") is independent: its statements on the order book,
+  customers, capacity and industry outlook count here, as do customers, suppliers or peers naming the company.
 - valuation: scenario returns on normalised earnings; full marks needs a base-case 3-year value 2.5x+.
 - governance: universal and sector-specific forensic checks.
 The record has fundamentals (including annual and quarterly change variables and reinvestment: reinvestment
