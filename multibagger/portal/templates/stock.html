@@ -59,7 +59,7 @@
 {% if alerts %}<p class="small" style="margin:8px 0 0">Open red flags: {% for a in alerts %}<span class="pill {{a.severity}}" title="{{a.detail}}">{{a.rule|flag}}</span> {% endfor %}</p>{% endif %}
 </div></div>
 <div><h2>Based on</h2><div class="card">
-<ul class="srcs">{% for d in sources.docs %}<li><span class="pill {{'on' if d.state=='read' else 'soft' if d.state in ('waiting','filing') else 'off' if d.state=='unavailable' else ''}}">{{ {'read':'read','waiting':'waiting','filing':'filed','unavailable':'not available','not_fetched':'not fetched'}[d.state] }}</span> {{d.label}}{% if d.detail %} <span class="small">· {{d.detail}}</span>{% endif %}</li>{% endfor %}
+<ul class="srcs">{% for d in sources.docs %}<li><span class="pill {{'on' if d.state=='read' else 'soft' if d.state in ('waiting','filing') else 'off' if d.state in ('unavailable','unreadable') else ''}}">{{ {'read':'read','waiting':'waiting','filing':'filed','unavailable':'not available','not_fetched':'not fetched','unreadable':'unreadable'}[d.state] }}</span> {{d.label}}{% if d.detail %} <span class="small">· {{d.detail}}</span>{% endif %}</li>{% endfor %}
 <li><span class="pill">{{sources.filings_read}} of {{sources.filings}}</span> exchange filings read</li></ul>
 {% if docs_waiting %}<p class="small">Waiting to be read: {% for d in docs_waiting %}{{d.rsplit('/',1)[-1]}}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
 {% if can_act %}<form method="post" action="/stock/{{sym}}/documents"><button title="Put {{sym}} first on the PC task's download list">Fetch documents</button></form>{% endif %}

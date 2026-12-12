@@ -93,3 +93,19 @@ def test_owner_sees_opens_and_retries_set_aside_items(env, monkeypatch):
                                                             admin_users=("a@x.com",), viewer_users=("v@x.com",)))
     v = TestClient(pa.app, headers={"x-goog-authenticated-user-email": "accounts.google.com:v@x.com"})
     assert v.post(f"/data/set-aside/{fil['id']}", data={"action": "remove"}).status_code == 403
+
+
+def test_usage_limit_is_not_a_strike(env, cli, monkeypatch):
+    from mb import llm
+    from mb.agents import extraction
+    store, blob = env
+    _seed_watchlist(store, blob)
+    blob.put("inbox/docs/ALPHA/annual-report-FY26.txt", b"fine document")
+    monkeypatch.setattr(llm, "complete_json", lambda *a, **k: (_ for _ in ()).throw(
+        llm.LLMError("claude CLI error: 429 You've hit your usage limit")))
+    for _ in range(3):
+        out = extraction.run(store=store, log=LOG)
+        assert out["stopped_by"] == "model unavailable" and out["documents_set_aside"] == 0
+    assert store.list(extraction.FAILS) == [] and blob.list("inbox/docs/") == ["inbox/docs/ALPHA/annual-report-FY26.txt"]
+    assert extraction.transient(llm.LLMError("claude CLI exited 1: overloaded"))
+    assert not extraction.transient(ValueError("Invalid object in /Pages"))

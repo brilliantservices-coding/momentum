@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 
 from .. import inputs, llm, requests, sources
 from ..store import now_iso
@@ -117,6 +118,18 @@ FAILS = "extraction_failures"  # one record per document or filing that failed: 
 def _fail_id(kind: str, key: str) -> str:
     import hashlib
     return f"{kind}-{hashlib.sha1(key.encode()).hexdigest()[:20]}"
+
+
+# Errors that are not the document's fault: the Claude usage limit (429), overload, network, missing token.
+_TRANSIENT = re.compile(r"\b(429|529|5\d\d)\b|rate.?limit|usage limit|limit reached|overloaded|timed? ?out|"
+                        r"timeout|connection|network|temporarily|try again|token is not set|doesn't look like a token",
+                        re.I)
+
+
+def transient(exc: Exception) -> bool:
+    """True when the failure says nothing about the document (counted as a strike only otherwise)."""
+    return isinstance(exc, (llm.BudgetExceeded, TimeoutError, ConnectionError)) or (
+        isinstance(exc, llm.LLMError) and bool(_TRANSIENT.search(str(exc))))
 
 
 def note_failure(store, kind: str, key: str, info: dict, exc: Exception) -> bool:
@@ -266,6 +279,8 @@ def _extract_one_by_one(store, chunk: list[dict], log) -> tuple[int, int]:
             raise
         except Exception as exc:
             log.error("filing %s: %s", f["id"], exc)
+            if transient(exc):
+                raise
             if note_failure(store, "filing", f["id"], {"symbol": f.get("symbol"), "name": f.get("subject") or f.get("category"),
                                                         "filing_id": f["id"], "link": f.get("attachment"),
                                                         "date": f.get("date")}, exc):
@@ -339,6 +354,9 @@ def run(store, log) -> dict:
             break
         except Exception as exc:
             log.error("%s: %s", path, exc)
+            if transient(exc):  # usage limit, overload, network: not the document's fault, and the rest would fail too
+                stopped = "model unavailable"
+                break
             import hashlib
             data = blob.get(path) or b""
             dest = f"{SET_ASIDE}{sym}/{name}"
@@ -360,12 +378,20 @@ def run(store, log) -> dict:
             log.warning("%s", exc)
             break
         except Exception as exc:  # find the filing(s) that break the batch: one at a time
+            if transient(exc):
+                stopped = "model unavailable"
+                log.warning("model unavailable (%s): stopping; the rest waits for the next run", exc)
+                break
             log.error("batch of %d filings failed (%s): retrying one by one", len(chunk), exc)
             try:
                 n, aside_n = _extract_one_by_one(store, chunk, log)
             except llm.BudgetExceeded as exc2:
                 stopped = "daily cap"
                 log.warning("%s", exc2)
+                break
+            except Exception as exc2:  # a transient error on the retry: stop, nothing counted
+                stopped = "model unavailable"
+                log.warning("model unavailable (%s): stopping; the rest waits for the next run", exc2)
                 break
             facts += n
             filings_aside += aside_n
