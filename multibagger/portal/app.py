@@ -779,6 +779,11 @@ def overview(request: Request, msg: str = ""):
         waiting = []
     if waiting:
         needs.append(("/data", f"{len(waiting)} fundamentals file{'s' if len(waiting) != 1 else ''} waiting to import"))
+    from mb.agents.extraction import FAILS
+    aside = sum(1 for r in store.list(FAILS, fields=("set_aside",)) if r.get("set_aside"))
+    if aside:
+        needs.append(("/data#set-aside", f"{aside} document{'s' if aside != 1 else ''} set aside after failing "
+                                         "extraction twice: open or retry them"))
     if stats["hard_alerts"]:
         needs.append(("/alerts", f"{stats['hard_alerts']} open hard red flags to review"))
     return render(request, "overview.html", stats=stats, cost=_month_cost(), needs=needs,
@@ -1047,7 +1052,57 @@ def data_page(request: Request, msg: str = ""):
                   universe=len(store.list("universe")), inbox=blob.list("filings/inbox/"),
                   processed=blob.list("filings/processed/")[-5:], fund_inbox=blob.list(FUND_INBOX),
                   fund_processed=sorted(blob.list("fundamentals/processed/"))[-5:],
-                  upload=store.get("control", "fundamentals_upload"), msg=msg)
+                  upload=store.get("control", "fundamentals_upload"), set_aside=_set_aside(store), msg=msg)
+
+
+def _set_aside(store) -> list[dict]:
+    """Documents and filings that failed extraction FAIL_LIMIT times and are kept for a manual look."""
+    from mb.agents.extraction import FAILS
+    rows = [r for r in store.list(FAILS) if r.get("set_aside")]
+    return sorted(rows, key=lambda r: r.get("set_aside") or "", reverse=True)
+
+
+@app.get("/data/set-aside/{fid}/file")
+def set_aside_file(fid: str):
+    """Opens a set-aside company document (a filing opens at the exchange instead)."""
+    from fastapi.responses import Response
+
+    from mb.agents.extraction import FAILS, SET_ASIDE
+    r = get_store().get(FAILS, fid) or {}
+    path = r.get("file") or ""
+    if r.get("kind") != "document" or not path.startswith(SET_ASIDE):
+        raise HTTPException(404, "No such document")
+    data = get_blob().get(path)
+    if data is None:
+        raise HTTPException(404, "The file is no longer in the set-aside folder")
+    name = path.rsplit("/", 1)[-1]
+    kind = "application/pdf" if name.lower().endswith(".pdf") else "text/plain; charset=utf-8"
+    return Response(data, media_type=kind, headers={"Content-Disposition": f'inline; filename="{quote(name)}"'})
+
+
+@app.post("/data/set-aside/{fid}")
+def set_aside_action(request: Request, fid: str, action: str = Form(...)):
+    """retry: back into the next extraction run with its failure count reset; remove: take it off the list
+    (the document stays in the set-aside folder; a filing stays marked as skipped)."""
+    from mb.agents.extraction import DOC_INBOX, FAILS
+    store, blob = get_store(), get_blob()
+    r = store.get(FAILS, fid)
+    if not r or action not in ("retry", "remove"):
+        raise HTTPException(404, "Not on the set-aside list")
+    label = r.get("name") or r.get("key")
+    if action == "retry":
+        if r.get("kind") == "document":
+            if blob.get(r.get("file") or ""):
+                blob.move(r["file"], f"{DOC_INBOX}{r.get('symbol')}/{r['file'].rsplit('/', 1)[-1]}")
+        elif r.get("filing_id"):
+            store.set("filings", r["filing_id"], {"extracted": None, "skipped": None, "set_aside": None}, merge=True)
+        msg = f"{label}: back in the queue for the next extraction run"
+    else:
+        msg = f"{label}: removed from the list"
+    store.delete(FAILS, fid)
+    store.set("audit", f"{now_iso()}-set-aside-{action}", {"at": now_iso(), "user": current_user(request),
+                                                          "action": f"set-aside {action}", "item": r.get("key")})
+    return back("/data", msg)
 
 
 @app.post("/data/fundamentals/import-inbox")

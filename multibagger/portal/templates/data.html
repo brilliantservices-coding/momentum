@@ -19,5 +19,15 @@ Recognised: {{fundamentals.recognised|join(', ')}}<br>Missing (rules using these
 <form method="post" action="/data/announcements" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".csv,.xlsx,.xls" required> <button class="primary">Upload announcements</button></form>
 {% if inbox %}<p class="small">Waiting to load: {{inbox|length}} file(s).</p>{% endif %}
 {% if processed %}<p class="small">Recently loaded: {% for p in processed %}{{p.rsplit('/',1)[-1]}}{{', ' if not loop.last}}{% endfor %}</p>{% endif %}</div>
+<h2 id="set-aside">Set aside: extraction failed twice</h2>
+<div class="card"><p class="small" style="margin-top:0">Documents and filings the AI couldn't read twice in a row are taken out of the extraction runs so they stop holding it up. Open one to read it yourself; "Try again" puts it back in the next run (for example after replacing the file), "Remove" takes it off this list.</p>
+{% if set_aside %}<div class="tablewrap"><table><tr><th>Company</th><th>What</th><th>Last error</th><th>Set aside</th><th></th></tr>
+{% for r in set_aside %}<tr><td class="nowrap">{{ stock_name(r.symbol, None) if r.symbol else '–' }}</td>
+<td>{% if r.kind == 'document' %}<a href="/data/set-aside/{{r.id}}/file" target="_blank" rel="noopener">{{r.name}}</a>{% elif r.link %}<a href="{{r.link}}" target="_blank" rel="noopener">{{r.name or 'Filing'}} ↗</a>{% else %}{{r.name or r.key}}{% endif %}
+<br><span class="small">{{ 'company document' if r.kind == 'document' else 'exchange filing' }}{% if r.date %} · {{r.date}}{% endif %} · failed {{r.fails}}×</span></td>
+<td class="small">{{r.last_error}}</td><td class="small nowrap">{{r.set_aside|ist('%d %b %Y')}}</td>
+<td class="nowrap"><form method="post" action="/data/set-aside/{{r.id}}"><input type="hidden" name="action" value="retry"><button>Try again</button></form>
+<form method="post" action="/data/set-aside/{{r.id}}"><input type="hidden" name="action" value="remove"><button>Remove</button></form></td></tr>{% endfor %}</table></div>
+{% else %}<p class="small" style="margin:0">Nothing set aside.</p>{% endif %}</div>
 <h2>Universe</h2><div class="card"><p class="small" style="margin:0">{{universe}} NSE symbols loaded by the Universe builder.</p></div>
 {% endblock %}
