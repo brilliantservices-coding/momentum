@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 
 from .. import inputs, llm, requests, sources
 from ..store import now_iso
@@ -109,6 +110,46 @@ def _pdf_text(url: str) -> tuple[str | None, str]:
 
 
 DOC_INBOX = "inbox/docs/"
+SET_ASIDE = "set-aside/docs/"  # documents that failed extraction FAIL_LIMIT times: kept for a manual look
+FAIL_LIMIT = int(os.getenv("MB_EXTRACT_FAIL_LIMIT", "2"))
+FAILS = "extraction_failures"  # one record per document or filing that failed: count, last error, set aside
+
+
+def _fail_id(kind: str, key: str) -> str:
+    import hashlib
+    return f"{kind}-{hashlib.sha1(key.encode()).hexdigest()[:20]}"
+
+
+# Errors that are not the document's fault: the Claude usage limit (429), overload, network, missing token.
+_TRANSIENT = re.compile(r"\b(429|529|5\d\d)\b|rate.?limit|usage limit|limit reached|overloaded|timed? ?out|"
+                        r"timeout|connection|network|temporarily|try again|token is not set|doesn't look like a token",
+                        re.I)
+
+
+def transient(exc: Exception) -> bool:
+    """True when the failure says nothing about the document (counted as a strike only otherwise)."""
+    return isinstance(exc, (llm.BudgetExceeded, TimeoutError, ConnectionError)) or (
+        isinstance(exc, llm.LLMError) and bool(_TRANSIENT.search(str(exc))))
+
+
+def note_failure(store, kind: str, key: str, info: dict, exc: Exception) -> bool:
+    """Counts one failed extraction of a document or filing. Returns True when it has now failed FAIL_LIMIT
+    times and should be set aside."""
+    fid = _fail_id(kind, key)
+    old = store.get(FAILS, fid) or {}
+    n = int(old.get("fails") or 0) + 1
+    err = f"{type(exc).__name__}: {exc}"[:500]
+    out = n >= FAIL_LIMIT
+    store.set(FAILS, fid, {**info, "kind": kind, "key": key, "fails": n, "last_error": err, "last_failed": now_iso(),
+                           "first_failed": old.get("first_failed") or now_iso(),
+                           **({"set_aside": now_iso()} if out else {})}, merge=True)
+    return out
+
+
+def set_aside_docs(store) -> dict[str, dict]:
+    """sha256 -> record for documents already set aside, so a re-upload of the same file skips the model."""
+    return {r["sha256"]: r for r in store.list(FAILS, where=[("kind", "==", "document")])
+            if r.get("set_aside") and r.get("sha256")}
 MAX_DOC_PAGES = int(os.getenv("MB_EXTRACT_MAX_DOC_PAGES", "80"))
 MAX_DOC_CHARS = int(os.getenv("MB_EXTRACT_MAX_DOC_CHARS", "120000"))
 DOC_KINDS = [("annual", "annual report", "P1"), ("result", "results filing", "P1"),
@@ -227,6 +268,29 @@ def _extract(store, pending: list[dict]) -> int:
     return len(facts)
 
 
+def _extract_one_by_one(store, chunk: list[dict], log) -> tuple[int, int]:
+    """After a batch fails: each filing on its own, so one bad filing doesn't block the rest. A filing that has
+    now failed FAIL_LIMIT times is marked done with a note and listed for a manual look."""
+    facts = aside = 0
+    for f in chunk:
+        try:
+            facts += _extract(store, [f])
+        except llm.BudgetExceeded:
+            raise
+        except Exception as exc:
+            log.error("filing %s: %s", f["id"], exc)
+            if transient(exc):
+                raise
+            if note_failure(store, "filing", f["id"], {"symbol": f.get("symbol"), "name": f.get("subject") or f.get("category"),
+                                                        "filing_id": f["id"], "link": f.get("attachment"),
+                                                        "date": f.get("date")}, exc):
+                store.set("filings", f["id"], {"extracted": now_iso(), "skipped": f"set aside after {FAIL_LIMIT} failed extractions",
+                                               "set_aside": now_iso()}, merge=True)
+                aside += 1
+                log.warning("filing %s failed %d times: set aside for a manual look", f["id"], FAIL_LIMIT)
+    return facts, aside
+
+
 def run(store, log) -> dict:
     """Company documents first (the richest evidence), then recent filings of the stocks the analyst will
     analyse in full (its deep band), routine notices skipped without a model call. At most
@@ -258,10 +322,23 @@ def run(store, log) -> dict:
     picked = with_work[:max(per_run(store, "extraction"), len(asked))]
     queue = [f for sym in picked for f in by_sym[sym]][:max(FILINGS_PER_RUN, sum(len(by_sym[s]) for s in asked if s in by_sym))]
     done, facts, stopped, doc_done, doc_dupes = 0, 0, None, 0, 0
+    blob = get_blob()
+    aside = set_aside_docs(store) if docs else {}
+    doc_aside = 0
     for path in docs:
         if inputs.out_of_time():
             stopped = "time"
             break
+        sym, name = path.split("/")[-2].upper(), path.rsplit("/", 1)[-1]
+        digest = None
+        if aside:
+            import hashlib
+            digest = hashlib.sha256(blob.get(path) or b"").hexdigest()
+            if digest in aside:  # the same file came back: straight to the set-aside folder, no model call
+                blob.move(path, aside[digest].get("file") or f"{SET_ASIDE}{sym}/{name}")
+                doc_aside += 1
+                log.info("%s: set aside earlier after failing extraction, not read again", path)
+                continue
         try:
             n = _extract_doc(store, path)
             if n < 0:
@@ -277,6 +354,18 @@ def run(store, log) -> dict:
             break
         except Exception as exc:
             log.error("%s: %s", path, exc)
+            if transient(exc):  # usage limit, overload, network: not the document's fault, and the rest would fail too
+                stopped = "model unavailable"
+                break
+            import hashlib
+            data = blob.get(path) or b""
+            dest = f"{SET_ASIDE}{sym}/{name}"
+            if note_failure(store, "document", path, {"symbol": sym, "name": name, "file": dest,
+                                                      "sha256": digest or hashlib.sha256(data).hexdigest()}, exc):
+                blob.move(path, dest)
+                doc_aside += 1
+                log.warning("%s failed %d times: set aside in %s for a manual look", path, FAIL_LIMIT, dest)
+    filings_aside = 0
     while done < len(queue) and not stopped:
         if inputs.out_of_time():
             stopped = "time"
@@ -288,6 +377,24 @@ def run(store, log) -> dict:
             stopped = "daily cap"
             log.warning("%s", exc)
             break
+        except Exception as exc:  # find the filing(s) that break the batch: one at a time
+            if transient(exc):
+                stopped = "model unavailable"
+                log.warning("model unavailable (%s): stopping; the rest waits for the next run", exc)
+                break
+            log.error("batch of %d filings failed (%s): retrying one by one", len(chunk), exc)
+            try:
+                n, aside_n = _extract_one_by_one(store, chunk, log)
+            except llm.BudgetExceeded as exc2:
+                stopped = "daily cap"
+                log.warning("%s", exc2)
+                break
+            except Exception as exc2:  # a transient error on the retry: stop, nothing counted
+                stopped = "model unavailable"
+                log.warning("model unavailable (%s): stopping; the rest waits for the next run", exc2)
+                break
+            facts += n
+            filings_aside += aside_n
         done += len(chunk)
         log.info("extracted %d filings so far (%d facts)", done, facts)
     if not stopped:
@@ -298,7 +405,8 @@ def run(store, log) -> dict:
         log.info("nothing to extract: no new documents, and no recent non-routine filings for the deep band")
     log.info("extracted %d facts from %d documents and %d filings (%d routine or old filings skipped)",
              facts, doc_done, done, len(skip))
-    return {"documents": doc_done, "duplicate_documents": doc_dupes, "filings": done, "facts": facts, "stocks": len(picked),
+    return {"documents": doc_done, "duplicate_documents": doc_dupes, "documents_set_aside": doc_aside,
+            "filings_set_aside": filings_aside, "filings": done, "facts": facts, "stocks": len(picked),
             "skipped_routine_or_old": len(skip), "filings_still_to_do": left,
             "stocks_still_to_do": len({sym for sym in with_work if any(f["id"] not in queued_ids for f in by_sym[sym])}),
             "stopped_by": stopped,

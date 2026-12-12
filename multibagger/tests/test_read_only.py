@@ -58,7 +58,7 @@ def test_viewer_cannot_post_anything(portal):
     posts = [r.path for r in pa.app.routes if isinstance(r, APIRoute) and "POST" in r.methods
              and r.path not in pa.OPEN_PATHS and not pa.VIEWER_POSTS.match(r.path.replace("{symbol}", "S").replace("{cid}", "c"))]
     assert len(posts) >= 12
-    fill = {"agent_id": "screener", "action": "run", "alert_id": "x", "pid": "x", "symbol": "ALPHA", "email": "a@x.com"}
+    fill = {"agent_id": "screener", "action": "run", "alert_id": "x", "pid": "x", "symbol": "ALPHA", "email": "a@x.com", "fid": "x"}
     for path in posts:
         url = path.format(**fill)
         r = v.post(url, data={"action": "kill", "provider": "subscription", "effort": "low", "daily_cap_usd": 50})

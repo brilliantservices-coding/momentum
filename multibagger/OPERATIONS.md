@@ -179,6 +179,12 @@ model call. A file with the same name but new content is read again: its old fac
 version is kept as `<name>@<date>`. `wanted.json` lists each stock's checksums under `sha256`, so the desktop
 task can re-upload a file whose content changed instead of skipping by name.
 
+A document or filing whose extraction fails twice (`MB_EXTRACT_FAIL_LIMIT`, default 2) is set aside: a document
+moves to `set-aside/docs/<SYMBOL>/`, a filing is marked skipped. Failures are counted in `extraction_failures`.
+When a batch of filings fails, each filing is retried on its own, so one bad filing doesn't block the rest. The
+same file uploaded again goes straight back to the set-aside folder with no model call. The Data page lists them
+under "Set aside", where the owner can open each one, put it back in the queue ("Try again") or remove it.
+
 ### Documents on demand, and "not fetched" vs "not available"
 
 "Fetch documents" on a stock's research or stages page puts it first in `docs/wanted.json` (marked
