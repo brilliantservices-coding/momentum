@@ -1441,15 +1441,20 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
     scenarios = {k: mult(val.get(f"{k}_3y")) for k in ("bear", "base", "bull")}
     if scenarios["base"] is None and score.get("base_multiple") is not None:
         scenarios["base"] = score.get("base_multiple")
+    facts = store.list("facts", where=[("symbol", "==", sym)], order_by="extracted", limit=100)
+    from mb import governance
+    gov_scored = memo.get("governance_scored")  # what the score used; else today's floor, for reference
+    gov_live = governance.floor(data["fund"], store.list("alerts", where=[("symbol", "==", sym)]), facts,
+                                store.list("documents", where=[("symbol", "==", sym)]),
+                                score.get("playbook") or data["cand"].get("playbook"))
     families = []
-    for k, w in WEIGHTS.items():
+    for k, w in (score.get("weights") or WEIGHTS).items():
         pts = (score.get("families") or {}).get(k)
         fam = (memo.get("families") or {}).get(k) or {}
         share = (pts / w) if isinstance(pts, (int, float)) and w else None
         families.append({"key": k, "weight": w, "points": pts, "share": share,
                          "evidence": [cite(e) for e in fam.get("evidence") or []],
                          "unverified": k in (score.get("unverified") or [])})
-    facts = store.list("facts", where=[("symbol", "==", sym)], order_by="extracted", limit=100)
     for f in facts:
         f["source_label"] = source_label(f"fact:{f.get('filing_id') or ''}") if f.get("filing_id") else (f.get("source_type") or "")
     history = store.list("memo_history", where=[("symbol", "==", sym)], order_by="written", limit=10)
@@ -1460,6 +1465,7 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
     return render(request, "stock.html", nav="/stock", sym=sym, **data, stage_labels={a: lbl for a, lbl, _ in STAGES},
                   rule_labels=RULE_LABELS, msg=msg or request.query_params.get("msg", ""), journey=journey,
                   stage_names=stage_names, scenarios=scenarios, price=price, families=families,
+                  gov=gov_scored or gov_live, gov_in_score=bool(gov_scored),
                   redteam=store.get("redteam", sym), history=history, comments=comments, me=current_user(request),
                   sources=_sources(store, sym), idea=idea, stock_title=score.get("name") or data["cand"].get("name") or data["fund"].get("name"))
 

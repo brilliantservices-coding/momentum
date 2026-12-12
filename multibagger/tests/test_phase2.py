@@ -107,7 +107,8 @@ def test_research_pipeline(env, cli):
           "drivers": [{"driver": "d", "proof_metric": "m"}], "key_risks": ["r"], "kill_criteria": ["k"]}])
     out = analyst.run(store=store, log=LOG)
     s = store.get("scores", "ALPHA")
-    assert out["analysed"] == 1 and s["score"] == 89.0 and s["tier"] == "A" and s["redteam_needed"]
+    # governance comes from the data floor (6.92: 4 of 13 checks clean, the rest at half), not the analyst's 9
+    assert out["analysed"] == 1 and s["score"] == 86.9 and s["tier"] == "A" and s["redteam_needed"]
     assert store.get("memos", "ALPHA")["summary"] == "s"
 
     assert portfolio.run(store=store, log=LOG)["new_proposals"] == 0  # waits for the red team
@@ -115,7 +116,7 @@ def test_research_pipeline(env, cli):
     cli([{"bear_case": "b", "missed_risks": [], "score_adjustment": -30, "verdict": "lower score"}])
     assert redteam.run(store=store, log=LOG)["reviewed"] == 1
     s = store.get("scores", "ALPHA")
-    assert s["score"] == 74.0 and s["tier"] == "B" and not s["redteam_needed"]  # adjustment clipped to -15
+    assert s["score"] == 71.9 and s["tier"] == "B" and not s["redteam_needed"]  # adjustment clipped to -15
 
     assert portfolio.run(store=store, log=LOG)["new_proposals"] == 1
     p = store.list("proposals", where=[("status", "==", "pending")])[0]

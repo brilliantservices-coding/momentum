@@ -341,7 +341,7 @@ def filing_flags(text: str) -> list[dict]:
 WEIGHTS = {"theme": 15, "financial": 20, "management": 20, "visibility": 15, "ecosystem": 10,
            "valuation": 10, "governance": 10}
 TIERS = [(75, "A"), (62, "B"), (52, "C"), (50, "Research")]  # Research: no capital, re-screen later
-RULES_VERSION = "v2-2026-11-08"
+RULES_VERSION = "v2-2026-12-12"  # governance floor from data
 CONFIDENCE = ["Low", "Moderate", "High"]
 SIZING = {"A": (4.0, 8.0), "B": (2.5, 5.0), "C": (1.0, 2.0)}  # starter %, max % of portfolio (cost)
 STRONG_SHARE = 0.6      # a family is strong at 60%+ of its weight (and verified)
@@ -414,8 +414,10 @@ def tier_gates(score: dict, confidence: str, conv: dict, base_multiple, hard_fla
             "b_missing": [] if b_ok else [f"evidence confidence {confidence} (needs Moderate)"]}
 
 
-def conviction(families: dict, hard_flags: int = 0, soft_flags: int = 0, unverified=(), weights=None) -> dict:
-    """families: {name: points awarded (0..weight)}; unverified: families with no usable evidence.
+def conviction(families: dict, hard_flags: int = 0, soft_flags: int = 0, unverified=(), weights=None,
+               partial=()) -> dict:
+    """families: {name: points awarded (0..weight)}; unverified: families with no usable evidence; partial:
+    families scored from too little data to count as strong (the governance floor below 50% coverage).
 
     Revised 8 Nov 2026 (strategy doc, "Combining signals into a confidence score"): unverified families
     get 50% of their weight and never count as strong; strong = 60%+ of weight; +5 for 5+ strong
@@ -427,7 +429,7 @@ def conviction(families: dict, hard_flags: int = 0, soft_flags: int = 0, unverif
     pts = {k: (UNVERIFIED_SHARE * w if k in unv else max(0.0, min(float(families.get(k) or 0), w)))
            for k, w in weights.items()}
     total = sum(pts.values())
-    strong = sum(1 for k, w in weights.items() if k not in unv and pts[k] >= STRONG_SHARE * w)
+    strong = sum(1 for k, w in weights.items() if k not in unv and k not in partial and pts[k] >= STRONG_SHARE * w)
     notes = []
     if unv:
         notes.append(f"unverified (half weight): {', '.join(unv)}")
