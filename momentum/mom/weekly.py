@@ -27,6 +27,16 @@ def week_id(d: date) -> str:
     return (d - timedelta(days=(d.weekday() - 4) % 7)).isoformat()
 
 
+# key in fundamentals, label, threshold as shown to the owner, test. The last two skip financials.
+QUALITY_RULES = [("mcap", "market cap ₹ cr", "> 1,000", lambda v: v > 1000),
+                 ("sales_cagr_3y", "3y sales growth %", "> 12", lambda v: v > 12),
+                 ("profit_cagr_3y", "3y profit growth %", "> 15", lambda v: v > 15),
+                 ("pledge", "promoter pledge %", "< 5", lambda v: v < 5),
+                 ("cfo_3y", "3y operating cash flow", "> 0", lambda v: v > 0),
+                 ("roce", "ROCE %", "> 15", lambda v: v > 15),
+                 ("debt_to_equity", "debt/equity", "< 1", lambda v: v < 1)]
+
+
 def quality_from_fundamentals(store, sectors: dict) -> dict:
     """Optional Screener.in quality filter, using the fundamentals the multibagger portal already
     imported (shared Firestore). Stocks without a record are 'unknown' and not blocked."""
@@ -34,11 +44,9 @@ def quality_from_fundamentals(store, sectors: dict) -> dict:
     for f in store.list("fundamentals"):
         sym = str(f.get("symbol") or f.get("id") or "").upper()
         fin = "financ" in sectors.get(sym, {}).get("industry", "").lower()
-        rules = [("mcap", lambda v: v > 1000), ("sales_cagr_3y", lambda v: v > 12),
-                 ("profit_cagr_3y", lambda v: v > 15), ("pledge", lambda v: v < 5), ("cfo_3y", lambda v: v > 0)]
-        if not fin:
-            rules += [("roce", lambda v: v > 15), ("debt_to_equity", lambda v: v < 1)]
-        failed = [k for k, ok in rules if f.get(k) is not None and not ok(f[k])]
+        failed = [f"{label} {f[k]:g} (needs {need})" for k, label, need, ok in
+                  QUALITY_RULES[:5] + (QUALITY_RULES[5:] if not fin else [])
+                  if isinstance(f.get(k), (int, float)) and not ok(f[k])]
         out[sym] = {"passed": not failed, "failed": failed}
     return out
 

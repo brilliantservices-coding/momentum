@@ -98,6 +98,7 @@ def rank_universe(m: pd.DataFrame, cfg: dict, quality: dict | None = None, secto
     m["sector"] = [(sectors or {}).get(s, {}).get("industry", "Unknown") for s in m.index]
     if quality:
         m["quality"] = [quality.get(s, {}).get("passed") for s in m.index]
+        m["quality_why"] = ["; ".join(quality.get(s, {}).get("failed") or []) or None for s in m.index]
     m.attrs["factors"] = factors
     return m
 
@@ -152,6 +153,7 @@ def screen_rows(m: pd.DataFrame, setups: dict[str, str] | None = None) -> list[d
                   "above_low": _f(100 * (r["close"] / r["lo52"] - 1), 1),
                   "vs50": _f(100 * (r["close"] / r["sma50"] - 1), 1), "vs200": _f(100 * (r["close"] / r["sma200"] - 1), 1)},
             "setup": (setups or {}).get(s),
+            "q": r.get("quality_why") if isinstance(r.get("quality_why"), str) else None,
             # raw inputs of the exit rules, so the Reconcile page can judge any held stock
             "x": {k: _f(r[k], 4) for k in EXIT_FIELDS if k in r.index},
         })

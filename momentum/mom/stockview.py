@@ -48,6 +48,8 @@ def view(sym: str, week: dict | None, screen: dict | None, cfg: dict) -> dict:
             vk, fmt = FACTOR_VALUE[key]
             v = (row.get("v") or {}).get(vk)
             val = fmt.format(v) if v is not None else None
+        elif key == "quality":
+            val = row.get("q") or (None if ok else "see Screener.in")
         if stopped is None:
             if ok:
                 reached = i + 1

@@ -106,11 +106,17 @@ def build(holdings: list[dict], week: dict | None, screen: dict | None, book: di
                 r["reasons"] = list(sell["reasons"])
                 if signed and not p:
                     r["reasons"].append("signed off already: the book has sold it but Zerodha still holds it")
+            elif sell and not kq:
+                # Already out of Zerodha (sold by hand): nothing to buy; the book just needs the sale
+                r["action"], r["qty"] = "REVIEW", 0
+                r["reasons"] = list(sell["reasons"]) + [
+                    "Zerodha already holds none: sign off this week's sell (enter your actual sale price) to update the book"]
             elif buy:
                 r["action"], r["qty"], r["reasons"] = "ADD", int(buy["qty"]), list(buy["reasons"])
             elif kq == 0 and bq:
                 r["action"], r["qty"] = "ADD", bq
-                r["reasons"] = ["the book holds it but Zerodha does not: buy it or fix the book"]
+                r["reasons"] = ["the book holds it but Zerodha does not: if you sold it outside the portal, "
+                                "record the sale in the book instead of buying it back"]
             else:
                 r["action"] = "HOLD"
                 if stop:
