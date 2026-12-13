@@ -330,6 +330,8 @@ Prefer the portal buttons, which also update the Firestore flags the runner chec
 
 ## Troubleshooting
 
+- "pipeline stopped: could not start <stage>" with 403 run.jobs.run: the agents' service account needs run.developer on that mb-* job. deploy.sh grants it on every mb-* job; redeploy.
+
 | Symptom | Where to look / fix |
 |---|---|
 | Agent shows **failed** | Portal → agent page → run's log. More detail: Cloud Run → Jobs → `mb-<agent>` → Logs. |
