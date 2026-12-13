@@ -117,3 +117,43 @@ def test_overview_pipeline_runs_in_place(env, monkeypatch):
     assert c.get("/pipeline/status").json()["pipeline"]["status"] == "stopped"
     r = c.post("/agents/screener/run", follow_redirects=False)  # without JavaScript: the old redirect
     assert r.status_code == 303
+
+
+def test_pipeline_catches_a_stage_that_ended_before_the_handoff(env, monkeypatch):
+    """Run forensic, then "From here" while it runs: if forensic ends before the pipeline noticed, the
+    pipeline still carries on to the screener instead of staying "running" forever."""
+    import mb.control
+    from mb import pipeline
+    store, _ = env
+    started = _starts(monkeypatch)
+
+    def busy_then_done(agent_id, redo=False, exclude=None, env=None, alongside=False):
+        # forensic was already running; it finishes (a 4-second run) before start() returns
+        store.set("runs", "mb-forensic-x", {"agent": "forensic", "status": "succeeded",
+                                            "started": "2000-01-01T00:00:00+00:00", "finished": "2999-01-01T00:00:00+00:00",
+                                            "summary": {"new_alerts": 0}})
+        if agent_id == "forensic":
+            raise mb.control.AlreadyRunning(agent_id)
+        started.append((agent_id, dict(env or {})))
+        return "started"
+    monkeypatch.setattr(mb.control, "run_now", busy_then_done)
+    monkeypatch.setattr(mb.control, "active_runs", lambda *a, **k: [])
+    doc = pipeline.start(store, first="forensic", only_ready=False)
+    assert doc["status"] == "running" and doc["current"] == "screener" and started[-1][0] == "screener"
+    assert doc["steps"][0]["agent"] == "forensic" and doc["steps"][0]["status"] == "succeeded"
+    assert started[-1][1]["MB_PIPELINE"] == doc["run_id"]
+
+
+def test_pipeline_stuck_with_nothing_running_stops_itself(env, monkeypatch):
+    from mb import pipeline
+    store, _ = env
+    monkeypatch.setattr("mb.control.active_runs", lambda *a, **k: [])
+    store.set("control", "pipeline", {"id": "p", "run_id": "p", "status": "running", "current": "screener",
+                                      "started": "2000-01-01T00:00:00+00:00", "steps": []})
+    assert pipeline.reconcile(store) == "stopped"
+    assert pipeline.state(store)["status"] == "stopped" and "never started" in pipeline.state(store)["note"]
+    # a stage still running is left alone
+    store.set("control", "pipeline", {"id": "p", "status": "running", "current": "screener",
+                                      "started": "2000-01-01T00:00:00+00:00", "steps": []})
+    monkeypatch.setattr("mb.control.active_runs", lambda *a, **k: ["exec"])
+    assert pipeline.reconcile(store) is None and pipeline.state(store)["status"] == "running"
