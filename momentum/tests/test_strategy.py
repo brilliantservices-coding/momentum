@@ -192,3 +192,16 @@ def test_quality_reasons_are_named():
     assert weekly.quality_from_fundamentals(S(), {}, {})["CRAFT"]["passed"]  # default bars are light
     weak = weekly.quality_from_fundamentals(type("W", (), {"list": lambda self, c: [{"symbol": "W", "roce": 5}]})(), {}, {})
     assert weak["W"]["failed"] == ["ROCE % 5 (needs > 8)"]
+
+
+def test_price_frames_drop_duplicate_labels():
+    import numpy as np
+    import pandas as pd
+    from mom.data import _dedupe
+    idx = pd.to_datetime(["2026-12-10", "2026-12-11", "2026-12-11"])
+    a = pd.DataFrame({"X": [np.nan, np.nan, np.nan], "Y": [1.0, 2.0, 2.5]}, index=idx)
+    b = pd.DataFrame({"X": [5.0, 6.0, 6.5]}, index=idx)
+    out = _dedupe(pd.concat([a, b], axis=1))
+    assert list(out.columns) == ["X", "Y"] and not out.index.has_duplicates
+    assert out.loc["2026-12-11", "X"] == 6.5 and out.loc["2026-12-11", "Y"] == 2.5
+    out.reindex(columns=["Y", "X"])  # no "duplicate labels" error

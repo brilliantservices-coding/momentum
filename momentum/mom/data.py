@@ -64,6 +64,16 @@ def _download(tickers: list[str], period: str, threads: bool = True) -> pd.DataF
     return pd.DataFrame()
 
 
+def _dedupe(wide: pd.DataFrame) -> pd.DataFrame:
+    """A symbol retried serially comes back as a second column next to its empty first try, and
+    Yahoo now and then repeats a date: keep one column per symbol (first non-empty value per day)
+    and one row per date, so later reindexing cannot fail on duplicate labels."""
+    if wide.columns.has_duplicates:
+        wide = wide.T.groupby(level=0, sort=False).first().T
+    wide = wide[~wide.index.duplicated(keep="last")]
+    return wide.sort_index()
+
+
 def prices(symbols: list[str], period: str = "2y", chunk: int = 80) -> dict[str, pd.DataFrame]:
     """Daily adjusted OHLCV as wide frames {"close","high","low","volume"} (columns = NSE symbols),
     plus the "nifty50" and "nifty500" close series. Symbols with no data are dropped."""
@@ -97,7 +107,7 @@ def prices(symbols: list[str], period: str = "2y", chunk: int = 80) -> dict[str,
     for k, frames in parts.items():
         wide = pd.concat(frames, axis=1) if frames else pd.DataFrame()
         wide.columns = [c.removesuffix(".NS") for c in wide.columns]
-        out[k.lower()] = wide.sort_index()
+        out[k.lower()] = _dedupe(wide)
     idx = _download([NIFTY50, NIFTY500], period)
     out["nifty50"] = idx["Close"][NIFTY50].dropna() if not idx.empty else pd.Series(dtype=float)
     out["nifty500"] = idx["Close"][NIFTY500].dropna() if not idx.empty else pd.Series(dtype=float)
