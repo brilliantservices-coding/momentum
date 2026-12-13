@@ -242,14 +242,16 @@ def advance(store, agent_id: str, status: str, summary: dict | None = None, pid:
         doc.update(status="finished", finished=now_iso(), current=None)
         store.set("control", "pipeline", doc)
         return "pipeline finished"
+    doc.update(current=nxt)
+    store.set("control", "pipeline", doc)  # the hand-off first, so a quick run finds it
     try:
         control.run_now(nxt, env={"MB_PIPELINE": pid})
+    except control.AlreadyRunning:  # that stage is already going (started by hand): carry on when it ends
+        return f"pipeline: waiting for {nxt} (already running)"
     except Exception as exc:
         doc.update(status="stopped", finished=now_iso(), current=None, note=f"could not start {nxt}: {exc}"[:300])
         store.set("control", "pipeline", doc)
         return f"pipeline stopped: could not start {nxt}"
-    doc.update(current=nxt)
-    store.set("control", "pipeline", doc)
     return f"pipeline: started {nxt}"
 
 

@@ -157,3 +157,22 @@ def test_pipeline_stuck_with_nothing_running_stops_itself(env, monkeypatch):
                                       "started": "2000-01-01T00:00:00+00:00", "steps": []})
     monkeypatch.setattr("mb.control.active_runs", lambda *a, **k: ["exec"])
     assert pipeline.reconcile(store) is None and pipeline.state(store)["status"] == "running"
+
+
+def test_pipeline_adopts_a_stage_already_running(env, monkeypatch):
+    import mb.control
+    from mb import pipeline
+    store, _ = env
+
+    def busy(agent_id, **k):
+        raise mb.control.AlreadyRunning(agent_id)
+    store.set("control", "pipeline", {"id": "p", "run_id": "p", "status": "running", "current": "screener",
+                                      "started": pipeline.now_iso(), "steps": [], "only_ready": False})
+    monkeypatch.setattr(mb.control, "run_now", busy)
+    assert pipeline.advance(store, "screener", "succeeded", {}, pid="p") == "pipeline: waiting for extraction (already running)"
+    doc = pipeline.state(store)
+    assert doc["status"] == "running" and doc["current"] == "extraction"
+    # the hand-started extraction ends without a pipeline id: the pipeline still carries on from it
+    monkeypatch.setattr(mb.control, "run_now", lambda a, **k: "started")
+    monkeypatch.delenv("MB_PIPELINE", raising=False)
+    assert pipeline.advance(store, "extraction", "succeeded", {}) == "pipeline: started analyst"
