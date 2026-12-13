@@ -147,6 +147,28 @@ def test_portal_reconcile_and_override(portal):
     assert "1 GTT stop(s) sent" in done
     assert ("/gtt", {"symbol": "NEWONE", "qty": 10, "trigger": 370.0, "last_price": 405, "gtt_id": None}) in sent
 
+    # book vs Zerodha: phantom LIQUIDBEES (never bought) and a stock sold by hand
+    from mom.book import save_book
+    book = get_book(store)
+    book["positions"]["LIQUIDBEES"] = {"qty": 790, "entry": 1000.0, "stop": 0.0, "liquid": True}
+    book["positions"]["HANDSOLD"] = {"qty": 20, "entry": 2049.0, "stop": 1877.0}
+    cash0 = book["cash"]
+    save_book(store, book)
+    page = client.get("/reconcile").text
+    assert "never bought in Zerodha" in page and "sold outside the portal" in page
+    rv = client.post("/book/sync/review", data={"sync_LIQUIDBEES": "on", "sync_HANDSOLD": "on",
+                                                "syncprice_HANDSOLD": "2060"}).text
+    assert "Match the Momentum book" in rv and "2060.0" in rv
+    assert "tick the confirmation" in client.post("/book/sync", data={"sync_LIQUIDBEES": "on"}, follow_redirects=True).text
+    assert "LIQUIDBEES" in get_book(store)["positions"]
+    done = client.post("/book/sync", data={"sync_LIQUIDBEES": "on", "sync_HANDSOLD": "on", "syncprice_HANDSOLD": "2060",
+                                           "confirm": "on"}, follow_redirects=True).text
+    assert "Book matched to Zerodha for 2 stock(s)" in done
+    b = get_book(store)
+    assert "LIQUIDBEES" not in b["positions"] and "HANDSOLD" not in b["positions"]
+    assert abs(b["cash"] - (cash0 + 790_000 + 20 * 2060)) < 0.01
+    assert not any(p in ("/order", "/gtt") and x and x.get("symbol") in ("LIQUIDBEES", "HANDSOLD") for p, x in sent)
+
 
 def test_relay_order(tmp_path, monkeypatch):
     monkeypatch.setenv("RELAY_SECRET_MOM_RELAY_TOKEN", "t0k")
