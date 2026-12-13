@@ -37,29 +37,42 @@ def is_stale(started: str | None, timeout_s) -> bool:
     return datetime.now(timezone.utc) - t > timedelta(seconds=int(timeout_s or 3600) + 600)
 
 
+def _one_stock(run_id: str) -> bool:
+    """A run for stocks requested on the stock page (it records its symbols): it runs alongside the agent's
+    normal runs and never blocks them."""
+    try:
+        return bool((get_store().get("runs", run_id) or {}).get("symbols"))
+    except Exception:
+        return False
+
+
 def active_runs(agent_id: str, exclude: str | None = None) -> list[str]:
-    """Runs of the agent still in progress. Cloud Run's execution list is the truth in GCP (it also
-    covers an execution that is starting up); the runs table is the fallback when it can't be read."""
+    """Normal runs of the agent still in progress (per-stock runs from the stock page don't count). Cloud
+    Run's execution list is the truth in GCP (it also covers an execution that is starting up); the runs
+    table is the fallback when it can't be read."""
     if settings.backend == "gcp":
         try:
-            return [n for n in running_executions(agent_id) if not exclude or n.rsplit("/", 1)[-1] != exclude]
+            return [n for n in running_executions(agent_id)
+                    if (not exclude or n.rsplit("/", 1)[-1] != exclude) and not _one_stock(n.rsplit("/", 1)[-1])]
         except Exception:
             pass
     elif running_executions(agent_id):
         return running_executions(agent_id)
     timeout = agent_by_id(agent_id).get("timeout")
     return [r["id"] for r in get_store().list("runs", where=[("agent", "==", agent_id), ("status", "==", "running")])
-            if r["id"] != exclude and not is_stale(r.get("started"), timeout)]
+            if r["id"] != exclude and not r.get("symbols") and not is_stale(r.get("started"), timeout)]
 
 
-def run_now(agent_id: str, redo: bool = False, exclude: str | None = None, env: dict | None = None) -> str:
+def run_now(agent_id: str, redo: bool = False, exclude: str | None = None, env: dict | None = None,
+            alongside: bool = False) -> str:
     """Starts an execution that ignores the paused flag (an explicit human request, or the follow-up
     run an agent starts for itself when stocks are left).
 
     Refuses (AlreadyRunning) while an earlier run is in progress (other than `exclude`, the caller's own
     run). redo=True makes the research agents ignore their saved results once and redo every stock.
+    alongside=True (a per-stock run from the stock page) starts at once even while a normal run is going.
     """
-    if active_runs(agent_id, exclude=exclude):
+    if not alongside and active_runs(agent_id, exclude=exclude):
         raise AlreadyRunning(f"{agent_id} is already running")
     extra = {"MB_FORCE": "1", **({"MB_REDO": "1"} if redo else {}), **(env or {})}
     if settings.backend != "gcp":

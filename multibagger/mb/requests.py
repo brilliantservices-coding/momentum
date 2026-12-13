@@ -1,8 +1,8 @@
 """Per-stock stage requests from the portal's stock page.
 
 Clicking "Run" for one stage of one stock records a request in `requests/` and starts the agent for that
-stock alone (MB_SYMBOLS). If the agent is already busy, the request stays queued and the agent's next
-run (including the next run of a chain in progress) takes it first. The agent marks it done.
+stock alone (MB_SYMBOLS) straight away, alongside any normal run of the agent. The agent marks it done. A
+request left queued (e.g. the run failed to start) is still taken first by the agent's next run.
 """
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ def _id(agent: str, symbol: str) -> str:
 def add(store, agent: str, symbol: str, by: str) -> None:
     store.set("requests", _id(agent, symbol), {"agent": agent, "symbol": symbol, "status": "queued",
                                                "requested": now_iso(), "by": by})
+
+
+def started(store, agent: str, symbol: str) -> None:
+    store.set("requests", _id(agent, symbol), {"status": "running", "started": now_iso()}, merge=True)
 
 
 def queued(store, agent: str) -> list[str]:

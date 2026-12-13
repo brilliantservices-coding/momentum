@@ -108,6 +108,9 @@ it on the Data page. Duplicates are skipped. The Data page shows the latest fili
 ### One run at a time, and no repeated work
 - Run now is refused while the agent's previous run is still going (the portal checks Cloud Run's
   executions). A scheduled run that fires meanwhile exits straight away and shows as `skipped` in the run list.
+- Exception: a stage run for one stock from its stock page starts at once, in its own execution, even while
+  the agent's normal run is going. It records its symbols on its runs/ entry, so it never blocks or skips a
+  normal run.
 - The theme analyst, company analyst and red team save a fingerprint of their inputs with each result
   (`inputs_hash`). The analyst skips a stock unless its fundamentals, screen, red flags, filings, facts,
   the active themes or the prompt changed, or the price moved 15%+ since the memo
