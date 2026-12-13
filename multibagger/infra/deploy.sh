@@ -128,10 +128,10 @@ while IFS='|' read -r AGENT CRON DEFAULT_ON TIMEOUT; do
   $G run jobs deploy "mb-$AGENT" --region="$REGION" --image="$IMAGE" \
     --command=python --args="-m,mb.runner,$AGENT" --service-account="$SA_AGENTS" \
     --set-env-vars="$COMMON_ENV" "${SECRET_FLAGS[@]}" --cpu=1 --memory=1Gi --max-retries=0 --task-timeout="$TIMEOUT" --tasks=1 --labels="$LABELS" >/dev/null
-  case "$AGENT" in extraction|analyst|redteam)
-    $G run jobs add-iam-policy-binding "mb-$AGENT" --region="$REGION" --member="serviceAccount:$SA_AGENTS" \
-      --role=roles/run.developer >/dev/null ;;  # only this job: start its own next run
-  esac
+  # The agents' account may start every mb-* job (and only those): a stage starts its own next run
+  # (extraction, analyst, red team) and the pipeline hands over from one stage's job to the next.
+  $G run jobs add-iam-policy-binding "mb-$AGENT" --region="$REGION" --member="serviceAccount:$SA_AGENTS" \
+    --role=roles/run.developer >/dev/null
   URI="https://run.googleapis.com/v2/projects/$PROJECT_ID/locations/$REGION/jobs/mb-$AGENT:run"
   if exists $G scheduler jobs describe "mb-$AGENT-schedule" --location="$REGION"; then
     $G scheduler jobs update http "mb-$AGENT-schedule" --location="$REGION" --schedule="$CRON" \
