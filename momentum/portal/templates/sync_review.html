@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "_macros.html" import inr, stock %}{% block body %}
+<h1>Match the {{book_name}} book to Zerodha</h1>
+<p class="sub">This changes only the book in this portal. Nothing is sent to Zerodha. Each change is written to the trade journal.</p>
+<form method="post" action="/book/sync">
+<div class="tablewrap"><table><thead><tr><th>Stock</th><th>Book qty → Zerodha qty</th><th>Price ₹</th><th>Cash change</th><th>Why</th></tr></thead><tbody>
+{% for o in picked %}<tr><td>{{ stock(o.symbol) }}</td><td class="num">{{o.book_qty}} → {{o.kite_qty}}</td><td class="num">{{o.price}}</td><td class="num">{{ inr(o.cash_change) }}</td><td class="small">{{o.note}}
+<input type="hidden" name="sync_{{o.symbol}}" value="on"><input type="hidden" name="syncprice_{{o.symbol}}" value="{{o.price}}"></td></tr>{% endfor %}
+</tbody></table></div>
+<p>Book cash {{ inr(cash_now) }} → <strong>{{ inr(cash_after) }}</strong></p>
+<div class="card"><label class="small"><input type="checkbox" name="confirm"> Change the {{book_name}} book as shown</label>
+<div style="margin-top:10px"><button class="primary">Update the book</button> <a href="/reconcile#sync">Cancel</a></div></div>
+</form>
+{% endblock %}

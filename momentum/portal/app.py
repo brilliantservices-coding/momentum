@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from mom import control, kite, orders as morders, reconcile as mrecon, stockview, stops as mstops
+from mom import control, kite, orders as morders, reconcile as mrecon, stockview, stops as mstops, booksync as msync
 from mom.book import get_book, get_cfg, sign_off
 from mom.config import BOOK, DEFAULTS, REGIME_EXPOSURE, settings
 from mom.store import get_store, now_iso
@@ -336,6 +336,36 @@ def _stops(store):
                         (last.get("check") or {}).get("holdings") or [], last.get("gtt"))
 
 
+def _sync_rows(store):
+    last = store.get("mom_kite", "last") or {}
+    chk = last.get("check")
+    return msync.mismatches(get_book(store), chk.get("holdings") if chk else None)
+
+
+@app.post("/book/sync/review", response_class=HTMLResponse)
+async def book_sync_review(request: Request):
+    store = get_store()
+    picked = msync.parse(await request.form(), _sync_rows(store))
+    if not picked:
+        return back("/reconcile#sync", "Tick at least one stock to match.")
+    book = get_book(store)
+    return render(request, "sync_review.html", picked=picked, cash_now=book["cash"],
+                  cash_after=book["cash"] + sum(o["cash_change"] for o in picked))
+
+
+@app.post("/book/sync")
+async def book_sync(request: Request):
+    store = get_store()
+    form = await request.form()
+    if form.get("confirm") != "on":
+        return back("/reconcile#sync", "Not changed: tick the confirmation box on the review page.")
+    picked = msync.parse(form, _sync_rows(store))  # recomputed from the book and the last Zerodha read
+    if not picked:
+        return back("/reconcile#sync", "Nothing to change: the book already matches Zerodha.")
+    res = msync.apply(picked, current_user(request), store)
+    return back("/reconcile#sync", f"Book matched to Zerodha for {res['n']} stock(s). Book cash is now ₹{res['cash']:,.0f}.")
+
+
 @app.get("/reconcile", response_class=HTMLResponse)
 def reconcile_page(request: Request):
     store = get_store()
@@ -347,7 +377,7 @@ def reconcile_page(request: Request):
         except kite.RelayError:
             st = None
     return render(request, "reconcile.html", r=data, checked_at=last.get("check_at"), status=st,
-                  configured=kite.configured(), cfg=get_cfg(store), stops=_stops(store),
+                  configured=kite.configured(), cfg=get_cfg(store), stops=_stops(store), sync=_sync_rows(store),
                   orders=store.list("mom_orders", order_by="at", limit=30))
 
 
