@@ -134,7 +134,8 @@ def test_portal_reconcile_and_override(portal):
     assert len([j for j in store.list("mom_journal") if j["type"] == "override_buy"]) == 1
 
     # its stop-loss GTT: waits until Zerodha shows the holding, then Place -> review -> confirm
-    assert "Zerodha does not hold it yet" in client.get("/reconcile").text
+    page = client.get("/reconcile").text
+    assert "Review GTT changes (1 to do)" not in page and "Sell?" in page  # WEAK is under its default stop
     last = store.get("mom_kite", "last")
     last["check"]["holdings"].append({"symbol": "NEWONE", "qty": 10, "avg": 401, "last": 405})
     store.set("mom_kite", "last", last)

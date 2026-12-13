@@ -53,6 +53,86 @@ def build(book: dict, prices: dict, holdings: list[dict], gtts: list[dict] | Non
             "todo": sum(r["action"] in ("PLACE", "UPDATE") for r in rows)}
 
 
+def _status(r: dict, existing: dict | None, gtts, holdings_read: bool) -> None:
+    stop, last, qty = r["stop"], r["last"], r["qty"]
+    if gtts is None:
+        r["action"], r["note"] = "UNKNOWN", "GTTs not read yet: press Refresh from Zerodha"
+    elif not stop:
+        r["action"], r["note"] = "WAIT", "no stop for it yet"
+    elif last and stop >= last * (1 - GAP):
+        r["action"], r["note"] = "SELL?", f"price {last} is at or under the stop {stop}: the exit rule says sell"
+    elif not existing:
+        r["action"], r["note"] = "PLACE", "no stop-loss GTT in Zerodha"
+    elif abs(float(existing.get("trigger") or 0) - stop) > 0.01 or int(existing.get("qty") or 0) != qty:
+        r["action"] = "UPDATE"
+        r["note"] = f"Zerodha GTT is {existing.get('qty')} @ {existing.get('trigger')}; should be {qty} @ {stop}"
+    else:
+        r["action"], r["note"] = "OK", f"GTT {existing.get('gtt_id')} matches"
+
+
+def _tick_down(x: float) -> float:
+    return int(round(float(x) * 20, 6)) / 20
+
+
+def build_from_kite(holdings: list[dict], gtts: list[dict] | None, screen: dict | None, week: dict | None,
+                    orders: list[dict], book: dict, cfg: dict, keep_out: set[str]) -> dict:
+    """One stop-loss GTT per stock Zerodha holds (except LIQUIDBEES and the keep-out list), for the
+    quantity Zerodha holds. The stop only ever moves up: it is the highest of the current GTT, the
+    stop set when the stock was bought through the portal, the old book's stop, and the trailing
+    rule (breakeven after +10%, then the 3-week swing low). A holding with none of these gets the
+    ranking's initial stop (under the 15-day low), or the max-stop % below your average price."""
+    srows = {r["s"]: r for r in (screen or {}).get("rows", [])}
+    tg = {r["symbol"]: r for r in ((week or {}).get("targets") or {}).get("rows", [])}
+    by_sym: dict[str, list[dict]] = {}
+    for g in gtts or []:
+        if g.get("side") == "SELL":
+            by_sym.setdefault(g["symbol"], []).append(g)
+    buy_stops: dict[str, float] = {}
+    for o in orders or []:  # newest first
+        if o.get("side") == "BUY" and o.get("stop") and o.get("symbol") not in buy_stops \
+                and (o.get("status") == "COMPLETE" or int(o.get("filled_qty") or 0) > 0):
+            buy_stops[o["symbol"]] = float(o["stop"])
+    max_stop = float(cfg.get("max_stop_pct", 8.0)) / 100
+    rows = []
+    for h in holdings or []:
+        sym = str(h.get("symbol") or "").upper()
+        qty = int(h.get("qty") or 0) + int(h.get("t1_qty") or 0)
+        if not sym or sym == LIQUID or qty <= 0:
+            continue
+        if sym in keep_out:
+            by_sym.pop(sym, None)  # your own GTTs on kept-out stocks are left alone
+            continue
+        last = h.get("last") or (srows.get(sym) or {}).get("close")
+        avg = float(h.get("avg") or 0) or None
+        existing = (by_sym.pop(sym, None) or [None])[0]
+        cands = []
+        if existing and existing.get("trigger"):
+            cands.append((float(existing["trigger"]), "current GTT (stops only move up)"))
+        if sym in buy_stops:
+            cands.append((buy_stops[sym], "stop set when it was bought"))
+        bp = (book or {}).get("positions", {}).get(sym)
+        if bp and bp.get("stop"):
+            cands.append((float(bp["stop"]), "the old book's stop"))
+        lo3 = (srows.get(sym) or {}).get("lo3")
+        if avg and last and last >= 1.10 * avg:
+            cands.append((max(avg, float(lo3 or 0)), "trailing: breakeven after +10%, then the 3-week swing low"))
+        if not cands:
+            if sym in tg:
+                cands.append((float(tg[sym]["stop"]), "initial stop from the ranking (under the 15-day low)"))
+            elif avg:
+                cands.append((avg * (1 - max_stop), f"{100 * max_stop:g}% below your average price"))
+            elif last:
+                cands.append((float(last) * (1 - max_stop), f"{100 * max_stop:g}% below the last price"))
+        stop, basis = max(cands) if cands else (0.0, "")
+        r = {"symbol": sym, "kite_qty": qty, "book_qty": qty, "qty": qty, "stop": round(_tick_down(stop), 2),
+             "last": last, "avg": avg, "basis": basis, "gtt": existing, "gtt_id": (existing or {}).get("gtt_id")}
+        _status(r, existing, gtts, True)
+        rows.append(r)
+    orphans = [g for gs in by_sym.values() for g in gs]
+    return {"rows": rows, "orphans": orphans, "read": gtts is not None,
+            "todo": sum(r["action"] in ("PLACE", "UPDATE") for r in rows)}
+
+
 def parse(form, data: dict) -> list[dict]:
     """Picks the rows ticked on the form (gtt_<SYM> / gttdel_<ID>), using the server's own numbers."""
     picked = []

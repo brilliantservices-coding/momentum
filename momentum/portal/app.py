@@ -331,9 +331,11 @@ def _recon(store):
 
 def _stops(store):
     last = store.get("mom_kite", "last") or {}
-    _, rows, _ = _book_view(store)
-    return mstops.build(get_book(store), {r["symbol"]: r["last"] for r in rows},
-                        (last.get("check") or {}).get("holdings") or [], last.get("gtt"))
+    week = _latest_week(store)
+    return mstops.build_from_kite((last.get("check") or {}).get("holdings") or [], last.get("gtt"),
+                                  store.get("mom_screens", week["week"]) if week else None, week,
+                                  store.list("mom_orders", order_by="at", limit=200), get_book(store), get_cfg(store),
+                                  mrebal.keep_out(get_cfg(store)))
 
 
 def _sync_rows(store):

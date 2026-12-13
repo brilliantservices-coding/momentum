@@ -34,7 +34,7 @@
 <input type="text" name="price_{{x.symbol}}" value="{{x.price or ''}}" size="7" placeholder="limit ₹" inputmode="decimal" aria-label="limit price">
 {% if x.side=='BUY' and x.stop %}<div class="small">stop {{x.stop}}</div>{% endif %}<input type="hidden" name="stop_{{x.symbol}}" value="{{x.stop or ''}}">{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
-<p><button class="primary">Review selected orders</button> <span class="small">Nothing is sent until you confirm on the next page. Sells are sent first. After buys fill, set their stops from Reconcile → Stop-losses.</span></p>
+<p><button class="primary">Review selected orders</button> <span class="small">Nothing is sent until you confirm on the next page. Sells are sent first. After buys fill, press Refresh from Zerodha and set their stops in <a href="/reconcile#stops">Reconcile → Stop-losses</a>.</span></p>
 </form>
 
 {% if r.skipped %}<h2>Not bought</h2><div class="tablewrap"><table><thead><tr><th>Stock</th><th>Rank</th><th>Why not</th></tr></thead><tbody>
