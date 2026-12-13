@@ -194,3 +194,13 @@ body:has(#loadbar.on:not(.done)){cursor:progress}
 @media (prefers-reduced-motion:reduce){#loadbar.on{animation:none;width:60%}.spin{animation-duration:2s}}
 sup.unv{font-size:10px;color:var(--warn);margin-left:3px;font-weight:400;letter-spacing:.02em}
 table.govt{width:100%;border-collapse:collapse;margin:4px 0 6px}table.govt td{padding:3px 6px;border-top:1px solid var(--line, #e5e5e5);vertical-align:top}table.govt td.good{color:var(--good)}table.govt td.bad{color:var(--bad)}table.govt td.muted{color:var(--muted, #888)}
+
+/* portfolio tracker */
+.sig{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:650;letter-spacing:.02em;background:var(--chip)}
+.sig.EXIT{background:var(--bad);color:#fff}.sig.TRIM{background:var(--warn);color:#fff}.sig.ADD{background:var(--good);color:#fff}
+.sig.REVIEW{color:var(--accent);border:1px solid var(--accent)}.sig.HOLD{color:var(--ink)}
+.reasons{margin:4px 0 0;padding-left:18px;font-size:13px}.reasons li{margin:2px 0}
+.tradeform{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tradeform input,.tradeform select{width:auto;min-width:0}
+.tradeform input[type=number]{width:110px}.tradeform input[type=text]{flex:1;min-width:140px}
+.thenvsnow td:first-child{color:var(--muted);white-space:nowrap}
+.spark{width:100%;max-width:640px;height:120px}

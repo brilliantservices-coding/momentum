@@ -330,6 +330,31 @@ done and what is left, and a Run button per stage. A run there handles that stoc
 not health-qualified (MB_SYMBOLS); if the agent is busy, the request waits in `requests/` and goes first in its
 next run, and a run that ends with requests waiting starts a run for just those.
 
+### Portfolio tracker (your holdings)
+
+`/portfolio` (owners only; viewers get 403 and the stock page hides the holding) lists what you actually bought.
+Record trades there, with "I bought this" on a stock page, or by typing quantity, price and date when approving
+a ticket. Each stock keeps its lots in `holdings/{SYMBOL}` (average cost; a sell takes shares out at the
+average cost and books realised profit). Selling to zero moves the record to `closed_holdings/`. A buy approved
+without a quantity is listed as "record what you bought"; an exit approved on a holding with no trades removes it.
+
+The first buy freezes the thesis (`holdings.thesis`): the score, tier, families, stage, bear/base/bull values,
+drivers, kill criteria, the red team's bear case and the open hard flags. Later buys add a snapshot in
+`thesis_updates`. `mb/holdings.py` works out a signal from stored data with no model call:
+- EXIT: a new hard flag, a red-team reject, a score under 50 or down 10+, or the price above the base case.
+- TRIM: under 1.2x upside, over 1.5x the tier maximum, or the stage now mature or at a cyclical peak.
+- REVIEW: the memo is over 90 days old or only a triage. The analyst is asked once a week.
+- ADD: the thesis is intact (score ≥ buying score - 2), 1.5x+ upside, below the tier maximum, and good news
+  since buying (score +3, a better stage, or a positive filing trigger).
+- HOLD: everything else.
+
+Size rules apply only once "Capital for this strategy" is set on the page (`control/portfolio.capital`).
+The portfolio agent now runs Mon-Sat 16:45 IST. It fetches each holding's price from Yahoo (one light request
+per stock), refreshes signals (history in `signal_history`), raises exit/trim/add tickets and withdraws them
+when the signal changes. The pipeline runs it after the analyst and red team whenever you hold anything.
+Holdings are always in the analyst's deep band ("you hold it"), even if they no longer pass the screen. A signal
+change shows under Needs you on the overview until you press "Seen".
+
 ## Running things by hand
 
 ```bash

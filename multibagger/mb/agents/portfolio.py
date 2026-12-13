@@ -2,14 +2,19 @@
 
 Entry: tier A-C, red-teamed if tier A/B, no open hard flag, a base-case 3-year value of at least 1.5x today's
 price (an unknown base case doesn't block), not already held or proposed.
-Exit: held and (score below 50 or an open hard flag). Sizes follow the tier table (starter % of
-portfolio at cost); holdings count is capped at 25 names.
+Holdings: the tracker (mb/holdings.py) refreshes prices and works out each holding's signal (add, hold, trim,
+exit, review) first; an EXIT, TRIM or ADD signal raises a matching ticket, and a pending one is withdrawn when
+the signal changes. Sizes follow the tier table (starter % of portfolio at cost); holdings count is capped at
+25 names.
 
 Pending buy tickets are kept in step with the latest score: one that no longer qualifies is withdrawn, and one
 whose score or tier moved is updated in place. It also keeps the idea log (mb/idealog.py).
 """
 from __future__ import annotations
 
+import os
+
+from .. import holdings as tracker
 from .. import idealog
 from ..rules import SIZING
 from ..store import now_iso
@@ -42,7 +47,13 @@ def _reason(tier: str, score, bm) -> str:
             "tranches over 2-6 weeks if illiquid; avoid within 2 days of a 20%+ move.")
 
 
+TICKET_FOR = {"EXIT": "exit", "TRIM": "trim", "ADD": "add"}
+
+
 def run(store, log) -> dict:
+    track = tracker.refresh(store, fetch_prices=os.getenv("MB_BACKEND", "") == "gcp" or bool(os.getenv("MB_PRICES")),
+                            log=log)
+    log.info("holdings: %s", track)
     held = {h["id"]: h for h in store.list("holdings")}
     scores = {s["id"]: s for s in store.list("scores")}
     # one equality filter only: severity + status!= would need a composite Firestore index
@@ -57,7 +68,14 @@ def run(store, log) -> dict:
     for p in pending_all:
         sym = p.get("symbol")
         if p.get("action") != "buy starter":
-            pending.setdefault(sym, p)
+            want = TICKET_FOR.get((held.get(sym) or {}).get("signal"))
+            if p.get("action") != want or sym in pending:  # the holding's signal moved on (or a duplicate)
+                store.set("proposals", p["id"], {"status": "withdrawn", "withdrawn": stamp, "withdrawn_why":
+                                                 f"signal is now {(held.get(sym) or {}).get('signal') or 'not held'}"},
+                          merge=True)
+                withdrawn += 1
+                continue
+            pending[sym] = p
             continue
         s = scores.get(sym)
         why = "a newer ticket for the same stock" if sym in pending else (
@@ -82,10 +100,6 @@ def run(store, log) -> dict:
         if sym in pending:
             continue
         if sym in held:
-            if score < 50 or sym in hard:
-                why = "open hard red flag: exit fully" if sym in hard else f"conviction {score} below 50: exit in stages"
-                new[f"{sym}-exit-{stamp[:10]}"] = {"symbol": sym, "action": "exit", "tier": tier, "score": score,
-                                                   "size_pct": held[sym].get("size_pct"), "reason": why}
             continue
         if entry_block(s, hard, held):
             continue
@@ -97,8 +111,18 @@ def run(store, log) -> dict:
             "symbol": sym, "action": "buy starter", "tier": tier, "score": score, "size_pct": starter,
             "max_pct": cap, "base_multiple": s.get("base_multiple"), "reason": _reason(tier, score, s.get("base_multiple")),
             "memo_link": f"/stock/{sym}", "redteam_link": f"/stock/{sym}#redteam"}
+    for sym, h in held.items():  # tickets from the holdings' signals
+        act = TICKET_FOR.get(h.get("signal"))
+        if not act or sym in pending:
+            continue
+        ev = h.get("eval") or {}
+        new[f"{sym}-{act}-{stamp[:10]}"] = {
+            "symbol": sym, "name": h.get("name"), "action": act, "tier": ev.get("tier"), "score": ev.get("score"),
+            "base_multiple": ev.get("upside"), "size_pct": h.get("weight"), "max_pct": ev.get("max_pct"),
+            "reason": "; ".join(h.get("reasons") or []), "memo_link": f"/stock/{sym}#holding"}
     store.set_many("proposals", {k: {**v, "status": "pending", "created": stamp} for k, v in new.items()})
 
     log_out = idealog.update(store, scores=scores)
     log.info("proposals: %d new, %d withdrawn, %d refreshed; idea log %s", len(new), withdrawn, refreshed, log_out)
-    return {"new_proposals": len(new), "withdrawn": withdrawn, "refreshed": refreshed, "held": len(held), **log_out}
+    return {"new_proposals": len(new), "withdrawn": withdrawn, "refreshed": refreshed, "held": len(held),
+            "signals": track["signals"], "signals_changed": track["signals_changed"], **log_out}

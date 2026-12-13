@@ -122,6 +122,8 @@ def analyst_bands(store, cands: list[dict] | None = None, scores: dict | None = 
     out: dict[str, dict] = {}
     for sym in asked:
         out[sym] = {"band": "deep", "why": "requested on its page"}
+    for h in store.list("holdings"):  # money is in it: always the full analysis
+        out.setdefault(h["id"], {"band": "deep", "why": "you hold it"})
     for rank, c in enumerate(cands, 1):
         sym, s = c["id"], scores.get(c["id"]) or {}
         if sym in out:

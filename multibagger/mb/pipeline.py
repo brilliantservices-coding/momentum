@@ -115,10 +115,9 @@ def ready(store) -> dict[str, dict]:
     pending = {p.get("symbol") for p in store.list("proposals", where=[("status", "==", "pending")])}
     tickets = [s for s in scores.values() if s["id"] not in held and s["id"] not in pending
                and s.get("tier") in SIZING and not s.get("redteam_needed")]
-    exits = [s for s in scores.values() if s["id"] in held and s["id"] not in pending and (s.get("score") or 0) < 50]
-    n = len(tickets) + len(exits)
+    n = len(tickets) + len(held)
     put("portfolio", n, ", ".join(p for p in [f"{len(tickets)} name(s) could get a buy ticket" if tickets else "",
-                                              f"{len(exits)} holding(s) below 50" if exits else ""] if p)
+                                              f"{len(held)} holding(s) to re-check" if held else ""] if p)
         or "no new tickets to write", n)
 
     tage = _age_days(_since(store, "theme"))
