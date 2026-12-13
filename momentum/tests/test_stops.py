@@ -65,6 +65,34 @@ def test_stops_build():
     assert stops.build(book, {}, holdings, None)["rows"][0]["action"] == "UNKNOWN"
 
 
+def test_stops_follow_zerodha_holdings():
+    from mom.config import DEFAULTS as D
+    holdings = [{"symbol": "MCX", "qty": 10, "avg": 3539.0, "last": 4112.3},     # +16%: trails to max(avg, 3-week low)
+                {"symbol": "NEWBUY", "qty": 5, "avg": 100.0, "last": 101},        # stop from the portal buy order
+                {"symbol": "RANKED", "qty": 7, "avg": 200.0, "last": 210},         # no history: ranking's initial stop
+                {"symbol": "OWN", "qty": 3, "avg": 50.0, "last": 52},              # no history, not ranked: 8% under avg
+                {"symbol": "FAMILY", "qty": 100, "avg": 10.0, "last": 20},         # keep-out: ignored
+                {"symbol": "LIQUIDBEES", "qty": 5, "avg": 1000.0, "last": 1000}]
+    gtts = [{"gtt_id": 7, "symbol": "MCX", "side": "SELL", "qty": 10, "trigger": 3700.0},
+            {"gtt_id": 8, "symbol": "FAMILY", "side": "SELL", "qty": 100, "trigger": 9.0},
+            {"gtt_id": 9, "symbol": "GONE", "side": "SELL", "qty": 3, "trigger": 1.0}]
+    screen = {"rows": [{"s": "MCX", "lo3": 3850.2}, {"s": "RANKED", "lo3": 190}]}
+    week = {"targets": {"rows": [{"symbol": "RANKED", "stop": 193.21}]}}
+    orders = [{"symbol": "NEWBUY", "side": "BUY", "stop": 92.0, "status": "COMPLETE"},
+              {"symbol": "NEWBUY", "side": "BUY", "stop": 80.0, "status": "COMPLETE"}]
+    out = stops.build_from_kite(holdings, gtts, screen, week, orders, {"positions": {}}, dict(D), {"FAMILY"})
+    by = {r["symbol"]: r for r in out["rows"]}
+    assert set(by) == {"MCX", "NEWBUY", "RANKED", "OWN"}
+    assert by["MCX"]["stop"] == 3850.2 and by["MCX"]["action"] == "UPDATE" and "trailing" in by["MCX"]["basis"]
+    assert by["NEWBUY"]["stop"] == 92.0 and by["NEWBUY"]["action"] == "PLACE"
+    assert by["RANKED"]["stop"] == 193.2 and by["OWN"]["stop"] == 46.0
+    assert [g["gtt_id"] for g in out["orphans"]] == [9]
+    # stops only move up: a higher existing GTT is kept
+    gtts[0]["trigger"] = 3900.0
+    out = stops.build_from_kite(holdings, gtts, screen, week, orders, {"positions": {}}, dict(D), {"FAMILY"})
+    assert {r["symbol"]: r for r in out["rows"]}["MCX"]["action"] == "OK"
+
+
 def test_buys_funded_from_liquidbees():
     book = {"cash": 5_000, "positions": {"LIQUIDBEES": {"qty": 790, "entry": 1000.0, "stop": 0, "liquid": True}}}
     cfg = dict(DEFAULTS)

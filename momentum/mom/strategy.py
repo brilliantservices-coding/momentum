@@ -154,6 +154,7 @@ def screen_rows(m: pd.DataFrame, setups: dict[str, str] | None = None) -> list[d
                   "vs50": _f(100 * (r["close"] / r["sma50"] - 1), 1), "vs200": _f(100 * (r["close"] / r["sma200"] - 1), 1)},
             "setup": (setups or {}).get(s),
             "q": r.get("quality_why") if isinstance(r.get("quality_why"), str) else None,
+            "lo3": _f(r["w_low3"]) if "w_low3" in r.index else None,  # 3-week swing low, for trailing GTT stops
             # raw inputs of the exit rules, so the Reconcile page can judge any held stock
             "x": {k: _f(r[k], 4) for k in EXIT_FIELDS if k in r.index},
         })
