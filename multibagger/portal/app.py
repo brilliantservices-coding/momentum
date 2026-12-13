@@ -1518,8 +1518,8 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
 
 @app.post("/stock/{symbol}/run/{agent_id}")
 def stock_run(request: Request, symbol: str, agent_id: str):
-    """Runs one stage for one stock. If that agent is busy, the request waits and is taken first by its
-    next run (a run in progress starts one for the waiting stocks when it ends)."""
+    """Runs one stage for one stock straight away, in its own run, even while the agent's normal run is
+    going (that run isn't blocked by it)."""
     from mb import requests
     sym = symbol.upper()
     if agent_id not in requests.STAGE_IDS:
@@ -1531,12 +1531,11 @@ def stock_run(request: Request, symbol: str, agent_id: str):
     requests.add(store, agent_id, sym, user)
     store.set("audit", f"{now_iso()}-{agent_id}-{sym}", {"at": now_iso(), "user": user, "agent": agent_id,
                                                         "symbol": sym, "action": "run for stock"})
-    try:
-        control.run_now(agent_id, env={"MB_SYMBOLS": sym})
-    except control.AlreadyRunning:
-        return back(f"/stock/{sym}", f"{agent_id} is busy with another run: {sym} is queued and goes first "
-                                     "in its next run (started automatically when the current one ends)")
-    return back(f"/stock/{sym}", f"Started {agent_id} for {sym}. Refresh in a minute or two to see the result.")
+    busy = bool(control.active_runs(agent_id))
+    control.run_now(agent_id, env={"MB_SYMBOLS": sym}, alongside=True)  # at once, even beside a normal run
+    requests.started(store, agent_id, sym)  # so a normal run starting meanwhile doesn't take it as well
+    return back(f"/stock/{sym}", f"Started {agent_id} for {sym}" + (" alongside the run already in progress" if busy
+                                 else "") + ". Refresh in a minute or two to see the result.")
 
 
 @app.post("/stock/{symbol}/documents")

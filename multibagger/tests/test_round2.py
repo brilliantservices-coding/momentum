@@ -124,15 +124,15 @@ def test_stock_page_and_single_stock_runs(env, cli, monkeypatch):
     started = []
     monkeypatch.setattr(control, "run_now", lambda a, **k: started.append((a, k)) or "ok")
     r = c.post("/stock/ALPHA/run/analyst", follow_redirects=False)
-    assert r.status_code == 303 and started[-1] == ("analyst", {"env": {"MB_SYMBOLS": "ALPHA"}})
-    assert requests.queued(store, "analyst") == ["ALPHA"]
+    assert r.status_code == 303 and started[-1] == ("analyst", {"env": {"MB_SYMBOLS": "ALPHA"}, "alongside": True})
+    assert requests.queued(store, "analyst") == [] and store.get("requests", "analyst-ALPHA")["status"] == "running"
     assert c.post("/stock/ALPHA/run/portfolio").status_code == 400
 
-    def busy(a, **k):
-        raise control.AlreadyRunning(a)
-    monkeypatch.setattr(control, "run_now", busy)
+    # Busy with a normal run: the stock still starts at once, alongside it.
+    monkeypatch.setattr(control, "active_runs", lambda *a, **k: ["exec-1"])
     r = c.post("/stock/BETA/run/analyst")
-    assert "queued" in r.text and requests.queued(store, "analyst") == ["ALPHA", "BETA"]
+    assert "alongside" in r.text and started[-1][0] == "analyst" and started[-1][1]["env"] == {"MB_SYMBOLS": "BETA"}
+    requests.add(store, "analyst", "BETA", "x")  # a request whose run never started stays queued
 
     # The single-stock run: only ALPHA, even though BETA is queued and ALPHA was never health-checked here.
     cli([{**V2, "summary": "s", "families": FAMILIES}])
@@ -225,3 +225,21 @@ def test_extraction_skips_routine_old_and_duplicate(env, cli):
     store.set("candidates", "ALPHA", {**(store.get("candidates", "ALPHA") or {}), "passed": True})
     wanted = {r["symbol"]: r for r in screener.publish_docs_wanted(store)}
     assert len(wanted["ALPHA"]["sha256"]["concall-Q2FY27.txt"]) == 64
+
+
+def test_single_stock_runs_go_alongside_normal_runs(env, monkeypatch):
+    from mb import control, runner
+    store, blob = env
+    store.set("runs", "analyst-big", {"agent": "analyst", "status": "running", "started": "2099-01-01T00:00:00+00:00"})
+    store.set("runs", "analyst-one", {"agent": "analyst", "status": "running", "symbols": ["ALPHA"],
+                                      "started": "2099-01-01T00:00:00+00:00"})
+    monkeypatch.setattr(control, "running_executions", lambda a: [])
+    monkeypatch.setattr(control, "is_stale", lambda *a: False)
+    assert control.active_runs("analyst") == ["analyst-big"]  # the one-stock run never blocks a normal run
+    monkeypatch.setattr("mb.agents.analyst.run", lambda store, log: {"analysed": 1})
+    monkeypatch.setenv("MB_SYMBOLS", "BETA")
+    out = runner.run("analyst", force=True)
+    assert out["status"] == "succeeded"  # not skipped although a normal run is going
+    assert store.get("runs", out["run_id"])["symbols"] == ["BETA"]
+    monkeypatch.delenv("MB_SYMBOLS")
+    assert runner.run("analyst", force=True)["status"] == "skipped"
