@@ -137,20 +137,72 @@ def start(store, first: str | None = None, by: str = "portal", only_ready: bool 
     from . import control
     begin = ORDER.index(first) if first in ORDER else (ORDER.index(after) + 1 if after in ORDER else 0)
     pid = f"{now_iso()[:16]}-{uuid.uuid4().hex[:4]}"
-    doc = {"id": pid, "status": "running", "started": now_iso(), "by": by, "from": ORDER[begin],
+    doc = {"id": pid, "run_id": pid, "status": "running", "started": now_iso(), "by": by, "from": ORDER[begin],
            "only_ready": only_ready, "steps": [], "current": None}
-    store.set("control", "pipeline", doc)
     nxt = _next(store, doc, begin, force_first=first in ORDER)
-    if nxt:
-        try:
-            control.run_now(nxt, env={"MB_PIPELINE": pid})
-        except control.AlreadyRunning:  # already going: the pipeline takes over when it ends
-            pass
-        doc.update(current=nxt)
-    else:
+    if not nxt:
         doc.update(status="finished", finished=now_iso(), current=None, note="no stage had work ready")
+        store.set("control", "pipeline", doc)
+        return doc
+    # Record the hand-off before starting the stage, so even a run that ends in seconds finds it.
+    doc.update(current=nxt)
     store.set("control", "pipeline", doc)
-    return doc
+    try:
+        control.run_now(nxt, env={"MB_PIPELINE": pid})
+    except control.AlreadyRunning:  # already going: the pipeline takes over when it ends
+        pass
+    reconcile(store)  # in case that run had already ended meanwhile
+    return state(store)
+
+
+def _pid(doc: dict):
+    return doc.get("run_id") or doc.get("id")
+
+
+def _last_run_since(store, agent: str, since: str) -> dict | None:
+    runs = [r for r in store.list("runs", where=[("agent", "==", agent)], order_by="started", limit=10)
+            if (r.get("finished") or "") >= since and r.get("status") not in ("running", "skipped")
+            and not r.get("symbols")]
+    return max(runs, key=lambda r: r.get("finished") or "") if runs else None
+
+
+STUCK_MINUTES = 15
+
+
+def reconcile(store) -> str | None:
+    """Self-check for a pipeline marked running: if the stage it waits for is no longer running and has
+    finished since the pipeline started, carry on from it (its run ended before the hand-off was
+    recorded); if it never started at all, stop the pipeline. Returns what it did, or None."""
+    from . import control
+    doc = state(store)
+    cur = doc.get("current")
+    if doc.get("status") != "running":
+        return None
+    since = doc.get("started") or ""
+    if not cur:
+        if since and since < _minutes_ago(STUCK_MINUTES):
+            doc.update(status="stopped", finished=now_iso(), note="no stage was started")
+            store.set("control", "pipeline", doc)
+            return "stopped"
+        return None
+    try:
+        if control.active_runs(cur):
+            return None
+    except Exception:
+        return None
+    last = _last_run_since(store, cur, since)
+    if last:
+        return advance(store, cur, last.get("status") or "failed", last.get("summary") or {}, pid=_pid(doc))
+    if since < _minutes_ago(STUCK_MINUTES):
+        doc.update(status="stopped", finished=now_iso(), current=None, note=f"{cur} never started")
+        store.set("control", "pipeline", doc)
+        return "stopped"
+    return None
+
+
+def _minutes_ago(n: int) -> str:
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(minutes=n)).isoformat(timespec="seconds")
 
 
 def _next(store, doc: dict, begin: int, force_first=False) -> str | None:
@@ -169,7 +221,7 @@ def advance(store, agent_id: str, status: str, summary: dict | None = None, pid:
     from . import control
     pid = pid or os.getenv("MB_PIPELINE")
     doc = state(store)
-    if doc.get("status") != "running" or not (pid == doc.get("id") or (not pid and doc.get("current") == agent_id)):
+    if doc.get("status") != "running" or not (pid == _pid(doc) or (not pid and doc.get("current") == agent_id)):
         return "pipeline not active"  # (no pid: a run that was already going when the pipeline reached its stage)
     doc["steps"].append({"agent": agent_id, "status": status, "at": now_iso(),
                          "why": ", ".join(f"{k} {v}" for k, v in (summary or {}).items()

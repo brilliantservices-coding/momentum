@@ -801,6 +801,11 @@ def _pipeline_ctx(with_ready: bool = True) -> dict:
         info = cached("ready", lambda: pipeline.ready(store), 120) if with_ready else {}
     except Exception as exc:  # the view still works without the counts
         info = {a: {"due": False, "why": f"could not check: {type(exc).__name__}"} for a in agents}
+    try:
+        if pipeline.reconcile(store):  # a stage ended unnoticed: the pipeline carries on (or stops) now
+            agents = {a["id"]: a for a in _agents_with_state()}
+    except Exception:
+        pass
     run = pipeline.state(store)
     done = {s["agent"]: s for s in run.get("steps") or []} if run.get("status") == "running" else {}
     order = [a for a in pipeline.ORDER if a in agents]
@@ -830,6 +835,15 @@ def pipeline_status():
     return {"agents": agents, "pipeline": {k: run.get(k) for k in ("id", "status", "current", "note")}}
 
 
+def _pipeline_running(store) -> bool:
+    from mb import pipeline
+    try:
+        pipeline.reconcile(store)  # a pipeline left "running" with nothing running carries on or stops first
+    except Exception:
+        pass
+    return pipeline.state(store).get("status") == "running"
+
+
 @app.post("/pipeline/run")
 def pipeline_run(request: Request, start: str = Form("")):
     from mb import pipeline
@@ -837,13 +851,13 @@ def pipeline_run(request: Request, start: str = Form("")):
     user = current_user(request)
     if (store.get("control", "global") or {}).get("killed"):
         msg, ok = "Kill switch is on: release it first", False
-    elif pipeline.state(store).get("status") == "running":
+    elif _pipeline_running(store):
         msg, ok = "A pipeline run is already going: stop it first", False
     else:
         doc = pipeline.start(store, first=start or None, by=user)
-        ok = bool(doc.get("current"))
-        msg = (f"Pipeline started at {doc['current']}" if ok else "Nothing to run: no stage has work ready")
-        if ok:
+        ok = bool(doc.get("current")) and doc.get("status") == "running"
+        msg = (f"Pipeline started at {doc['current']}" if ok else f"Pipeline {doc.get('status')}: {doc.get('note') or 'no stage has work ready'}")
+        if ok and (store.get("agents", doc["current"]) or {}).get("last_status") != "running":
             store.set("agents", doc["current"], {"last_status": "starting", "last_started": now_iso()}, merge=True)
         store.set("audit", f"{now_iso()}-pipeline-run", {"at": now_iso(), "user": user, "action": "pipeline run",
                                                          "from": start or "first ready"})
