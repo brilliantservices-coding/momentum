@@ -197,3 +197,10 @@ def test_stock_search_and_page(portal):
     assert client.get("/stock/A;B").status_code == 404
     rec = client.get("/reconcile").text
     assert 'href="/stock/WEAK"' in rec and 'href="/stock/NEWONE"' in rec
+
+
+def test_sold_by_hand_is_not_an_add():
+    book = {"cash": 0, "positions": {"SOLDME": {"qty": 10, "entry": 50.0, "stop": 45.0}}}
+    out = reconcile.build([], _week(), _screen(), book, dict(DEFAULTS), book_value=1_000_000, cash_available=0)
+    r = {x["symbol"]: x for x in out["rows"]}["SOLDME"]
+    assert r["action"] == "REVIEW" and not r["qty"] and "sign off this week's sell" in r["reasons"][-1]

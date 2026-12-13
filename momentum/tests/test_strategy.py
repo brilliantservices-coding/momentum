@@ -174,3 +174,21 @@ def test_unpark_without_buys_says_why():
     un = [x for x in p["changes"] if x["type"] == "unpark"]
     assert un and not any(x["type"] == "buy" for x in p["changes"])
     assert "below its 1% buffer" in un[0]["reasons"][0] and "this week's buys" not in un[0]["reasons"][0]
+
+
+def test_quality_reasons_are_named():
+    from mom import weekly
+
+    class S:
+        def list(self, coll):
+            return [{"symbol": "CRAFT", "mcap": 35000, "sales_cagr_3y": 20, "profit_cagr_3y": 9, "pledge": 0,
+                     "cfo_3y": 500, "roce": 13.5, "debt_to_equity": 0.6},
+                    {"symbol": "BANKX", "mcap": 9000, "sales_cagr_3y": 15, "profit_cagr_3y": 20, "roce": 8}]
+    tight = {"q_min_profit_cagr": 15, "q_min_roce": 15}
+    q = weekly.quality_from_fundamentals(S(), {"BANKX": {"industry": "Financial Services"}}, tight)
+    assert not q["CRAFT"]["passed"]
+    assert q["CRAFT"]["failed"] == ["3y profit growth % 9 (needs > 15)", "ROCE % 13.5 (needs > 15)"]
+    assert q["BANKX"]["passed"]  # ROCE is not applied to financials
+    assert weekly.quality_from_fundamentals(S(), {}, {})["CRAFT"]["passed"]  # default bars are light
+    weak = weekly.quality_from_fundamentals(type("W", (), {"list": lambda self, c: [{"symbol": "W", "roce": 5}]})(), {}, {})
+    assert weak["W"]["failed"] == ["ROCE % 5 (needs > 8)"]

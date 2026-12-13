@@ -50,6 +50,15 @@ DEFAULTS = {
     "park_in_liquid": 1,         # 1 = park idle cash in LIQUIDBEES, 0 = keep it as cash
     "cash_buffer_pct": 1.0,      # % of the book kept as plain cash for charges and rounding
     "max_order_inr": 300_000.0,  # largest single override order the portal will send to Zerodha
+    # Quality filter (fundamentals): a light junk screen only; price, volume and momentum decide.
+    # A stock with no number for a rule is not blocked by it.
+    "q_min_mcap_cr": 500.0,
+    "q_min_sales_cagr": 0.0,     # 3y sales growth % above this
+    "q_min_profit_cagr": -10.0,  # 3y profit growth % above this
+    "q_max_pledge": 25.0,        # promoter pledge % below this
+    "q_min_roce": 8.0,           # ROCE % above this (not applied to financials)
+    "q_max_de": 2.0,             # debt/equity below this (not applied to financials)
+    "q_cfo_positive": 1,         # 1 = 3y operating cash flow must be positive, 0 = ignore
 }
 REGIME_EXPOSURE = {"green": 1.0, "amber": 0.55, "red": 0.20}
 REGIME_LEVEL = {"red": 0, "amber": 1, "green": 2}
