@@ -69,9 +69,20 @@ def run(agent_id: str, force: bool = False) -> dict:
         module = importlib.import_module(f"mb.agents.{agent_id}")
         summary = module.run(store=store, log=log) or {}
     except Exception as exc:  # recorded for the portal, then re-raised so Cloud Run marks the task failed
-        status = "failed"
-        summary = {"error": f"{type(exc).__name__}: {exc}"}
+        from . import llm
+        if llm.usage_limited(exc):  # the AI is limited right now: not a failure, the pipeline waits for it
+            status = "limited"
+            summary = {"error": f"{type(exc).__name__}: {exc}"[:500], "stopped_by": "usage limit"}
+        else:
+            status = "failed"
+            summary = {"error": f"{type(exc).__name__}: {exc}"}
         log.error(traceback.format_exc())
+    from .pipeline import WAIT_STOPS
+    if summary.get("stopped_by") in WAIT_STOPS:
+        from . import llm
+        summary["more_to_do"] = False  # no straight retry: the pipeline (or the next run) resumes after the wait
+        if llm.LAST_LIMIT.get("resume_at"):
+            summary["resume_at"] = llm.LAST_LIMIT["resume_at"]
     if status == "succeeded" and summary.get("more_to_do"):
         summary["next_run"] = _continue(store, agent_id, run_id)
         log.info("next run: %s", summary["next_run"])
@@ -80,7 +91,7 @@ def run(agent_id: str, force: bool = False) -> dict:
         left = sorted(only)  # queued or running: either way this run answered them
         requests.finish(store, agent_id, left, summary.get("error") or str(summary.get("errors") or "") or
                         f"run {status}{' (' + str(summary.get('stopped_by')) + ')' if summary.get('stopped_by') else ''}")
-    if status == "succeeded" and not summary.get("more_to_do") and summary.get("stopped_by") != "daily cap":
+    if status == "succeeded" and not summary.get("more_to_do") and summary.get("stopped_by") not in WAIT_STOPS:
         waiting = requests.queued(store, agent_id)
         if waiting:  # stock-page requests still waiting (their own run never started): a run for just those
             summary["next_run"] = _continue(store, agent_id, run_id, symbols=waiting)
@@ -101,7 +112,7 @@ def run(agent_id: str, force: bool = False) -> dict:
             log.info("%s", summary["pipeline"])
             store.set("runs", run_id, {"summary": summary}, merge=True)
     if status == "failed":
-        raise SystemExit(1)
+        raise SystemExit(1)  # ("limited" is not a failure: the job ends cleanly and the pipeline waits)
     return {"status": status, "run_id": run_id, "summary": summary}
 
 
@@ -114,6 +125,10 @@ def _pipeline_next(store, agent_id: str, status: str, summary: dict, force: bool
     from . import pipeline
     try:
         out = pipeline.advance(store, agent_id, status, summary)
+        waiting = status == "limited" or summary.get("stopped_by") in pipeline.WAIT_STOPS
+        if out == "pipeline not active" and not force and waiting and agent_id in pipeline.ORDER \
+                and pipeline.auto_after_schedule(store) and pipeline.state(store).get("status") not in ("running", "waiting"):
+            return pipeline.wait_new(store, agent_id, summary, by=f"scheduled {agent_id} run hit the AI limit")
         if out == "pipeline not active" and not force and status == "succeeded" and agent_id in pipeline.ORDER \
                 and pipeline.auto_after_schedule(store):
             doc = pipeline.start(store, after=agent_id, by=f"after scheduled {agent_id} run")

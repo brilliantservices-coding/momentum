@@ -42,8 +42,12 @@ def run(store, log) -> dict:
         log.info("themes: no new filings headlines since the last scoring; keeping the %d saved themes", len(prev))
         return {"themes": len(prev), "unchanged_skipped": True,
                 "active": sorted(k for k, v in prev.items() if v.get("active"))}
-    out = llm.complete_json(GROUND_RULES, PROMPT.format(headlines="\n".join(heads) or "(none)",
-                                                       previous=prev or "(none)"), agent="theme", store=store)
+    try:
+        out = llm.complete_json(GROUND_RULES, PROMPT.format(headlines="\n".join(heads) or "(none)",
+                                                           previous=prev or "(none)"), agent="theme", store=store)
+    except llm.UsageLimited as exc:
+        log.warning("AI usage limit (%s): themes not scored this time", exc)
+        return {"themes": len(prev), "stopped_by": "usage limit"}
     stamp, docs = now_iso(), {}
     for t in out.get("themes", []):
         scores = {d: max(1, min(5, int(t.get("scores", {}).get(d) or 1))) for d in DIMENSIONS}

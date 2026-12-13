@@ -260,6 +260,10 @@ def run(store, log) -> dict:
             stopped = "daily cap"
             log.warning("%s", exc)
             break
+        except llm.UsageLimited as exc:  # fail fast: the rest would fail too, and stay to do for the next run
+            stopped = "usage limit"
+            log.warning("AI usage limit (%s): stopping; the pipeline resumes after the reset", exc)
+            break
         except Exception as exc:
             errors[sym] = str(exc)[:300]
             log.error("%s: %s", sym, exc)
@@ -303,6 +307,10 @@ def run(store, log) -> dict:
             stopped = "daily cap"
             log.warning("%s", exc)
             break
+        except llm.UsageLimited as exc:
+            stopped = "usage limit"
+            log.warning("AI usage limit (%s): stopping", exc)
+            break
         except Exception as exc:
             errors[c["id"]] = str(exc)[:300]
             log.error("%s triage: %s", c["id"], exc)
@@ -320,4 +328,5 @@ def run(store, log) -> dict:
     return {"analysed": len(results), "triaged": len(triaged), "scores": results, "triage_scores": triaged,
             "errors": errors, "eligible": len(cands), "bands": counts, "tail_skipped": counts["tail"],
             "unchanged_skipped": unchanged, "recent_skipped": recent, "still_to_do": left, "stopped_by": stopped,
-            "more_to_do": bool(left and (results or triaged) and stopped != "daily cap" and not only)}
+            "more_to_do": bool(left and (results or triaged) and stopped not in ("daily cap", "usage limit")
+                                  and not only)}

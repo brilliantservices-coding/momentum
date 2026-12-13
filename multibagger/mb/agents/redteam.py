@@ -80,6 +80,10 @@ def run(store, log) -> dict:
             stopped = "daily cap"
             log.warning("%s", exc)
             break
+        except llm.UsageLimited as exc:  # fail fast; this stock stays waiting for the next run
+            stopped = "usage limit"
+            log.warning("AI usage limit (%s): stopping", exc)
+            break
         adj = max(-15.0, min(0.0, float(out.get("score_adjustment") or 0)))
         new = 0.0 if out.get("verdict") == "reject" else max(0.0, round(float(s.get("score") or 0) + adj, 1))
         tier = "Reject" if out.get("verdict") == "reject" else tier_for(new, len(s.get("unverified") or []),
@@ -95,4 +99,5 @@ def run(store, log) -> dict:
         log.info("%s: %s", sym, done[sym])
     return {"reviewed": len(done), "changes": done, "unchanged_skipped": unchanged,
             "still_to_do": max(0, len(todo) - unchanged - reviewed), "stopped_by": stopped,
-            "more_to_do": bool(done and len(todo) - unchanged - reviewed > 0 and stopped != "daily cap" and not only)}
+            "more_to_do": bool(done and len(todo) - unchanged - reviewed > 0 and stopped not in ("daily cap", "usage limit")
+                               and not only)}
