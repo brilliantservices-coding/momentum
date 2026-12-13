@@ -54,7 +54,10 @@ The doc's routine is: regime first, then exits, then new buys.
      better regime.
 3. **Filters** (`strategy.rank_universe`). Each stock gets one pass/fail per factor: price history,
    ₹10 cr/day turnover, the 8 Minervini Trend Template conditions, weekly RSI > 60, daily RSI > 50,
-   RS 55 > 0, RS 123 > 0, not on your exclusion list, and the optional Screener quality filter.
+   RS 55 > 0, RS 123 > 0, not on your exclusion list, and a light quality filter on the
+   multibagger fundamentals (defaults: market cap > ₹500 cr, ROCE > 8%, debt/equity < 2, pledge < 25%,
+   3y sales growth > 0%, 3y profit growth > -10%, positive 3y operating cash flow; all editable in
+   Settings, ROCE and debt/equity skipped for financials, missing numbers never block).
 4. **Ranking.** Stocks passing every filter are ranked by the volatility-adjusted 6- and 12-month
    return, skipping the latest month (the NSE momentum index method).
 5. **Exits** for every holding. A holding is sold on any of these: its stop is hit, a weekly close

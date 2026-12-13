@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from . import data as mdata
 from . import signals, strategy
 from .book import get_book, get_cfg, save_book
-from .config import LIQUID
+from .config import DEFAULTS, LIQUID
 from .store import get_store, now_iso
 
 log = logging.getLogger("mom.weekly")
@@ -27,26 +27,30 @@ def week_id(d: date) -> str:
     return (d - timedelta(days=(d.weekday() - 4) % 7)).isoformat()
 
 
-# key in fundamentals, label, threshold as shown to the owner, test. The last two skip financials.
-QUALITY_RULES = [("mcap", "market cap ₹ cr", "> 1,000", lambda v: v > 1000),
-                 ("sales_cagr_3y", "3y sales growth %", "> 12", lambda v: v > 12),
-                 ("profit_cagr_3y", "3y profit growth %", "> 15", lambda v: v > 15),
-                 ("pledge", "promoter pledge %", "< 5", lambda v: v < 5),
-                 ("cfo_3y", "3y operating cash flow", "> 0", lambda v: v > 0),
-                 ("roce", "ROCE %", "> 15", lambda v: v > 15),
-                 ("debt_to_equity", "debt/equity", "< 1", lambda v: v < 1)]
+def quality_rules(cfg: dict) -> list[tuple]:
+    """(key in fundamentals, label, threshold as shown, test, applies to financials). Thresholds
+    come from Settings, so they can be loosened or tightened without a deploy."""
+    c = {**DEFAULTS, **(cfg or {})}
+    rules = [("mcap", "market cap ₹ cr", f"> {c['q_min_mcap_cr']:,.0f}", lambda v: v > c["q_min_mcap_cr"], True),
+             ("sales_cagr_3y", "3y sales growth %", f"> {c['q_min_sales_cagr']:g}", lambda v: v > c["q_min_sales_cagr"], True),
+             ("profit_cagr_3y", "3y profit growth %", f"> {c['q_min_profit_cagr']:g}", lambda v: v > c["q_min_profit_cagr"], True),
+             ("pledge", "promoter pledge %", f"< {c['q_max_pledge']:g}", lambda v: v < c["q_max_pledge"], True),
+             ("roce", "ROCE %", f"> {c['q_min_roce']:g}", lambda v: v > c["q_min_roce"], False),
+             ("debt_to_equity", "debt/equity", f"< {c['q_max_de']:g}", lambda v: v < c["q_max_de"], False)]
+    if int(c["q_cfo_positive"]):
+        rules.append(("cfo_3y", "3y operating cash flow", "> 0", lambda v: v > 0, True))
+    return rules
 
 
-def quality_from_fundamentals(store, sectors: dict) -> dict:
+def quality_from_fundamentals(store, sectors: dict, cfg: dict | None = None) -> dict:
     """Optional Screener.in quality filter, using the fundamentals the multibagger portal already
     imported (shared Firestore). Stocks without a record are 'unknown' and not blocked."""
-    out = {}
+    out, rules = {}, quality_rules(cfg)
     for f in store.list("fundamentals"):
         sym = str(f.get("symbol") or f.get("id") or "").upper()
         fin = "financ" in sectors.get(sym, {}).get("industry", "").lower()
-        failed = [f"{label} {f[k]:g} (needs {need})" for k, label, need, ok in
-                  QUALITY_RULES[:5] + (QUALITY_RULES[5:] if not fin else [])
-                  if isinstance(f.get(k), (int, float)) and not ok(f[k])]
+        failed = [f"{label} {f[k]:g} (needs {need})" for k, label, need, ok, for_fin in rules
+                  if (for_fin or not fin) and isinstance(f.get(k), (int, float)) and not ok(f[k])]
         out[sym] = {"passed": not failed, "failed": failed}
     return out
 
@@ -57,7 +61,7 @@ def build(px: dict, sectors: dict, store, today: date) -> dict:
     prev = (store.list("mom_weeks", order_by="week", limit=1) or [None])[0]
     reg = signals.regime(px, prev.get("regime", {}).get("regime") if prev else None)
     m = signals.metrics(px)
-    quality = quality_from_fundamentals(store, sectors)
+    quality = quality_from_fundamentals(store, sectors, cfg)
     m = strategy.rank_universe(m, cfg, quality or None, sectors)
     proposal = strategy.propose(m, book, reg, cfg, today=today, liquid_price=px.get("liquid_price"))
     proposal["regime"] = reg

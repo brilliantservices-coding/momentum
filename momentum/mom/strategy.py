@@ -47,7 +47,7 @@ def factor_list(cfg: dict, with_quality: bool) -> list[tuple[str, str]]:
         ("not_excluded", "Not on your exclusion list"),
     ]
     if with_quality:
-        out.append(("quality", "Quality filter (Screener data)"))
+        out.append(("quality", "Quality filter (basic fundamentals)"))
     return out
 
 
