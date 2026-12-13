@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from mom import control, kite, orders as morders, reconcile as mrecon, stockview, stops as mstops, booksync as msync
+from mom import control, kite, orders as morders, rebalance as mrebal, reconcile as mrecon, stockview, stops as mstops, booksync as msync
 from mom.book import get_book, get_cfg, sign_off
 from mom.config import BOOK, DEFAULTS, REGIME_EXPOSURE, settings
 from mom.store import get_store, now_iso
@@ -25,7 +25,7 @@ app = FastAPI(title="Momentum portal", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 IST = timezone(timedelta(hours=5, minutes=30))
-SCHEDULE = os.getenv("MOM_SCHEDULE", "0 8 * * 6")  # cron, Asia/Kolkata
+SCHEDULE = os.getenv("MOM_SCHEDULE", "30 18 * * 5")  # cron, Asia/Kolkata
 
 
 def ist(value, fmt: str = "%d %b %Y, %H:%M IST") -> str:
@@ -141,7 +141,7 @@ def overview(request: Request):
 def weeks(request: Request):
     store = get_store()
     return render(request, "weeks.html", weeks=store.list("mom_weeks", order_by="week", limit=60),
-                  perf=store.list("mom_perf", order_by="week", desc=False, limit=520))
+                  perf=[p for p in store.list("mom_perf", order_by="week", desc=False, limit=520) if p.get("value")])
 
 
 @app.get("/weeks/{wid}", response_class=HTMLResponse)
@@ -244,7 +244,7 @@ async def settings_save(request: Request):
 
 def _liquid_ref_price(store) -> float | None:
     w = _latest_week(store)
-    return (w or {}).get("liquid", {}).get("price")
+    return (w or {}).get("liquid_price") or ((w or {}).get("liquid") or {}).get("price")
 
 
 @app.get("/zerodha", response_class=HTMLResponse)
@@ -384,10 +384,11 @@ def reconcile_page(request: Request):
 @app.post("/reconcile/refresh")
 def reconcile_refresh(request: Request):
     store = get_store()
+    nxt = "/rebalance" if request.query_params.get("next") == "rebalance" else "/reconcile"
     try:
         res = kite.call("/check")
     except kite.RelayError as exc:
-        return back("/reconcile", f"Could not read Zerodha: {exc}")
+        return back(nxt, f"Could not read Zerodha: {exc}")
     upd = {"check": res, "check_at": now_iso()}
     try:
         upd["gtt"] = kite.call("/gtt-list").get("triggers", [])
@@ -398,8 +399,30 @@ def reconcile_refresh(request: Request):
         n = morders.refresh(store)
     except kite.RelayError:
         n = 0
-    return back("/reconcile", f"Read {res.get('holdings_count', 0)} holdings from Zerodha"
+    return back(nxt, f"Read {res.get('holdings_count', 0)} holdings from Zerodha"
                               + (f" and updated {n} open order(s)." if n else "."))
+
+
+def _rebalance(store, cash_override: float | None = None):
+    week = _latest_week(store)
+    screen = store.get("mom_screens", week["week"]) if week else None
+    last = store.get("mom_kite", "last") or {}
+    chk = last.get("check") or {}
+    cash = cash_override if cash_override is not None else chk.get("cash_available")
+    return mrebal.build(chk.get("holdings") or [], cash, week, screen, get_cfg(store)), last, chk
+
+
+@app.get("/rebalance", response_class=HTMLResponse)
+def rebalance_page(request: Request, cash: str = ""):
+    store = get_store()
+    try:
+        override = float(cash.replace(",", "")) if cash.strip() else None
+    except ValueError:
+        override = None
+    data, last, chk = _rebalance(store, override)
+    return render(request, "rebalance.html", r=data, checked_at=last.get("check_at"), cfg=get_cfg(store),
+                  kite_cash=chk.get("cash_available"), cash_override=override, configured=kite.configured(),
+                  week=_latest_week(store))
 
 
 @app.post("/orders/review", response_class=HTMLResponse)
@@ -407,15 +430,17 @@ async def orders_review(request: Request):
     store = get_store()
     form = await request.form()
     cfg = get_cfg(store)
+    origin = "/rebalance" if form.get("origin") == "rebalance" else "/reconcile"
     picked, errors = morders.parse(form, float(cfg["max_order_inr"]))
     if not picked:
-        return back("/reconcile", "; ".join(errors) or "Tick at least one stock to order.")
+        return back(origin, "; ".join(errors) or "Tick at least one stock to order.")
     data, _ = _recon(store)
     _, _, totals = _book_view(store)
-    fund = morders.fund_from_liquid(picked, get_book(store), cfg, _liquid_ref_price(store), totals["total"])
+    fund = None if origin == "/rebalance" else morders.fund_from_liquid(
+        picked, get_book(store), cfg, _liquid_ref_price(store), totals["total"])
     if fund:
         picked.insert(0, fund)
-    return render(request, "orders_review.html", picked=picked, errors=errors, r=data, fund=fund,
+    return render(request, "orders_review.html", picked=picked, errors=errors, r=data, fund=fund, origin=origin,
                   buy_total=sum(o["value"] for o in picked if o["side"] == "BUY"),
                   sell_total=sum(o["value"] for o in picked if o["side"] == "SELL"))
 
@@ -424,16 +449,17 @@ async def orders_review(request: Request):
 async def orders_place(request: Request):
     store = get_store()
     form = await request.form()
+    origin = "/rebalance" if form.get("origin") == "rebalance" else "/reconcile"
     if form.get("confirm") != "on":
-        return back("/reconcile", "Not sent: tick the confirmation box on the review page.")
+        return back(origin, "Not sent: tick the confirmation box on the review page.")
     cfg = get_cfg(store)
     picked, errors = morders.parse(form, float(cfg["max_order_inr"]))
     if errors or not picked:
-        return back("/reconcile", "Not sent: " + ("; ".join(errors) or "no orders"))
+        return back(origin, "Not sent: " + ("; ".join(errors) or "no orders"))
     week = _latest_week(store)
     res = morders.place(picked, current_user(request), form.get("to_book") == "on", (week or {}).get("week"), store)
     summary = ", ".join(f"{o['side'].lower()} {o['qty']} {o['symbol']}: {o['status']}" for o in res)
-    return back("/reconcile", f"Sent {len(res)} order(s) to Zerodha. {summary}.")
+    return back(origin, f"Sent {len(res)} order(s) to Zerodha. {summary}.")
 
 
 @app.post("/gtt/review", response_class=HTMLResponse)

@@ -1,10 +1,16 @@
 # Weekly momentum strategy (India): design
 
-This folder runs the *Weekly Momentum Strategy for Indian Equities* on Google Cloud. A job reviews
-the market every Saturday and proposes changes to the **Momentum** book. You review them in a
-portal and sign off, and you place the orders yourself in Kite. A separate Zerodha link (a relay on
-a small VM with a static IP) currently does only a read-only connection check and a
-place-and-cancel test order. It never trades for you. Educational, not investment advice.
+This folder runs the *Weekly Momentum Strategy for Indian Equities* on Google Cloud, in two parts:
+
+1. **Friday evening ranking** (automatic). A job ranks the Nifty 500 after the close and writes a
+   *target list*: which stocks to buy now, which to keep if held, each one's stop and target weight.
+   It never looks at or changes your holdings, and needs no sign-off.
+2. **Rebalance** (on demand, portal page `/rebalance`). It reads your Zerodha holdings and cash
+   through the Kite relay and gives every holding one decision with a quantity (SELL, TRIM, ADD,
+   HOLD, REVIEW), plus new BUYs and LIQUIDBEES parking. You tick the orders, confirm, and the portal
+   sends them to Zerodha as CNC limit orders tagged `Momentum`. Nothing is sent without confirmation.
+
+Educational, not investment advice.
 
 For day-to-day operations (deploys, secrets, the daily Kite login, troubleshooting, costs), see
 [OPERATIONS.md](OPERATIONS.md).
@@ -12,7 +18,7 @@ For day-to-day operations (deploys, secrets, the daily Kite login, troubleshooti
 ## The pieces
 
 ```
- Cloud Scheduler (Sat 08:00 IST)
+ Cloud Scheduler (Fri 18:30 IST)
         │ POST :run
         ▼
  Cloud Run job  mom-weekly ──► NSE (Nifty 500 list) + Yahoo Finance (2y daily prices, LIQUIDBEES)
@@ -27,7 +33,9 @@ For day-to-day operations (deploys, secrets, the daily Kite login, troubleshooti
 
 | Piece | Where | What it does |
 |---|---|---|
-| `mom/weekly.py` | Cloud Run job `mom-weekly` | Downloads data, computes signals, writes a *pending* week |
+| `mom/weekly.py` | Cloud Run job `mom-weekly` | Downloads data, computes signals, writes a *ranked* week with its target list |
+| `mom/plan.py` | (library) | Part 1: target list (stop, target weight, buy/wait/keep) and model allocation |
+| `mom/rebalance.py` | (library) | Part 2: Zerodha holdings + cash + target list → one decision per stock |
 | `mom/signals.py` | (library) | Pure indicator maths: MAs, RSI, RS vs Nifty, RS rating, momentum score, regime |
 | `mom/strategy.py` | (library) | The weekly routine: filters, ranking, exits, sizing, LIQUIDBEES parking, funnel, summary |
 | `mom/book.py` | (library) | The Momentum book and sign-off: applies approved changes, writes the trade journal |
@@ -36,9 +44,20 @@ For day-to-day operations (deploys, secrets, the daily Kite login, troubleshooti
 | `mom/kite.py` | inside the portal | Thin client for the relay |
 | `relay/kite_relay.py` | systemd service on `mom-kite-vm` | The only code that talks to Kite |
 
-## The weekly run, step by step
+## Part 1: the Friday run, step by step
 
-The doc's routine is: regime first, then exits, then new buys.
+Steps 1 to 4 below run every Friday at 18:30 IST. Instead of proposing trades against a book, the
+run then writes the **target list** (`plan.targets`) for the top 40 ranks:
+
+- **stop**: under the 15-day low, at most 8% and at least 3% below the close;
+- **target weight**: 1% risk to that stop (halved in Amber), capped at 10% per stock;
+- **status**: `buy` (top 15, or top 5 in Amber, with a valid entry this week, not in Red),
+  `wait` (top ranks, no entry yet) or `keep` (keep if held, no new buy);
+- a **model allocation**: the `buy` stocks filled in rank order within the regime's limit on
+  stocks, 25% per sector and 15 positions.
+
+Steps 5 to 8 describe the rules the Rebalance page applies (Part 2). Weeks from before this change
+were book proposals with a sign-off; their pages still show that.
 
 1. **Data.** Fetch the Nifty 500 list from NSE (cached in `mom_universe/current` in case NSE is
    down). Then fetch two years of adjusted daily OHLCV from Yahoo (`SYMBOL.NS`) in chunks of 80,
@@ -75,16 +94,34 @@ The doc's routine is: regime first, then exits, then new buys.
 8. **Idle cash.** Whatever isn't needed goes into LIQUIDBEES as a `park` change, keeping a 1% cash
    buffer. Units are sold (`unpark`) to fund buys.
 9. **Output.**
-   - `mom_weeks/{week}`: regime, changes with reasons, holds, watchlist, ranking, funnel, and a
-     plain-English summary.
+   - `mom_weeks/{week}`: regime, target list, ranking, funnel, and a plain-English summary.
    - `mom_screens/{week}`: every stock's factor bits and key numbers.
-   - `mom_perf/{week}`: book value against Nifty.
+   - `mom_perf/{week}`: Nifty levels (and the Zerodha account value from the last read).
    - A previous week that was still pending is marked *superseded*.
 
 The week id is the Friday the run reviews (for example `2026-11-06`). A signed-off week is never
 recomputed unless forced.
 
-## Sign-off and the Momentum book
+## Part 2: Rebalance
+
+`rebalance.build` works from the last Zerodha read (Refresh from Zerodha) and the latest target list:
+
+- **Managed money** = every holding except the keep-out list in Settings, plus Zerodha's available
+  cash (or an amount you type, to plan for money you're about to add) plus any LIQUIDBEES.
+- **SELL** when an exit rule fires (30-week MA, RS 55 with the 10-week MA, weekly RSI < 40, rank
+  below 40, exclusion list). **TRIM** a stock above the per-stock cap by more than the drift band
+  (default 25%), back to the cap. Stops are not checked here: they live in Zerodha as GTTs.
+- **Regime limit**: if stocks are above the regime's limit, the weakest ranks are sold first (the
+  last one only partly).
+- **ADD** to a held stock in the buy ranks that is more than the drift band below its target
+  weight, up to that weight (this tops up to the target when money is added; it is not pyramiding
+  on performance).
+- **BUY** new `buy` stocks in rank order within money, regime limit, sector cap and positions.
+- **REVIEW** a holding the ranking can't judge (outside the Nifty 500, no data). Put such stocks
+  on the keep-out list if they aren't part of this strategy.
+- **LIQUIDBEES**: what's left after a 1% cash buffer is parked; units are sold to pay for buys.
+
+## Sign-off and the Momentum book (older weeks)
 
 Kite has no named sub-holdings, so the strategy keeps its own book in `mom_portfolio/Momentum`:
 cash, positions (qty, entry, stop, entry date, sector, highest close) and peak value. On the week

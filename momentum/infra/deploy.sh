@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 # shellcheck disable=SC1091
 source infra/config.env
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUDGET_AMOUNT:?}" "${BUDGET_CURRENCY:?}" "${OWNER_EMAILS:?}"
-SCHEDULE="${SCHEDULE:-0 8 * * 6}"
+SCHEDULE="${SCHEDULE:-30 18 * * 5}"
 
 G="gcloud --project=$PROJECT_ID --quiet"
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }

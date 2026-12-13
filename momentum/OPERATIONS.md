@@ -17,7 +17,7 @@ PROJECT=arched-tape-447611-r0   REGION=asia-south1   ZONE=asia-south1-a
 | `PROJECT_ID`, `REGION` | GCP project and region |
 | `BUDGET_AMOUNT`, `BUDGET_CURRENCY` | Monthly budget alert on `app=momentum` spend (emails at 50/90/100%) |
 | `OWNER_EMAILS` | Google accounts allowed into the portal (IAP and app-level check) |
-| `SCHEDULE` | Cron for the weekly run, Asia/Kolkata (default `0 8 * * 6`) |
+| `SCHEDULE` | Cron for the weekly run, Asia/Kolkata (default `30 18 * * 5`, Friday 18:30) |
 | `KITE_API_KEY` | Kite Connect API key (not secret) |
 
 Strategy parameters (risk, caps, ranks, exclusion list, LIQUIDBEES parking) are edited on the
@@ -74,7 +74,7 @@ to an older tag from `gcloud artifacts docker images list $REGION-docker.pkg.dev
   `gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name="mom-weekly"' --limit=80 --freshness=1d --format="value(textPayload)"`.
   The portal's **Runs** page shows the same log tail.
 - **Change the schedule:** set `SCHEDULE` in `config.env` and re-run `deploy.sh`, or run
-  `gcloud scheduler jobs update http mom-weekly-schedule --location=$REGION --schedule="0 8 * * 6"`.
+  `gcloud scheduler jobs update http mom-weekly-schedule --location=$REGION --schedule="30 18 * * 5"`.
   Then update `MOM_SCHEDULE` on the portal so its "next run" line matches.
 - **Pause:** `gcloud scheduler jobs pause mom-weekly-schedule --location=$REGION` (`resume` to undo).
 - **Expected noise:** NSE's list contains a placeholder `DUMMYHEG` with no prices, so the price

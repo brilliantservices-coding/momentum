@@ -47,6 +47,8 @@ DEFAULTS = {
     "rs_rating_min": 70,
     "extended_pct": 5.0,         # more than this above the pivot = extended, watchlist only
     "exclude": "",               # symbols to never buy (ASM/GSM, red flags), comma separated
+    "keep_out": "",              # Zerodha holdings the rebalance never touches (not part of this strategy)
+    "rebalance_drift_pct": 25.0, # add to a held stock only when it is this % below its target weight
     "park_in_liquid": 1,         # 1 = park idle cash in LIQUIDBEES, 0 = keep it as cash
     "cash_buffer_pct": 1.0,      # % of the book kept as plain cash for charges and rounding
     "max_order_inr": 300_000.0,  # largest single override order the portal will send to Zerodha

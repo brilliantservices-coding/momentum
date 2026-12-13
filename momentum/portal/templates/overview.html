@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "_macros.html" import inr, pct, regime_pill %}{% block body %}
-<h1>This week</h1><p class="sub">The weekly run reviews Friday's close and proposes changes to the {{book_name}} book. Nothing changes until you sign off.</p>
+<h1>This week</h1><p class="sub">Every Friday evening the run ranks the Nifty 500 and sets a target portfolio. Open <a href="/rebalance">Rebalance</a> whenever you want to turn it into orders for your Zerodha account.</p>
 {% if pending %}{% for p in pending %}<div class="banner warn"><strong>Week ending {{p.id}} is waiting for your sign-off</strong>: {{p.changes|length}} proposed change(s). <a href="/weeks/{{p.id}}">Review and sign off</a></div>{% endfor %}{% endif %}
 <div class="grid">
 <div class="card stat"><div class="n">{% if week %}{{ regime_pill(week.regime.regime) }}{% else %}–{% endif %}</div><div class="l">Market regime{% if week %} · max {{ (exposure[week.regime.regime]*100)|int }}% in stocks{% endif %}</div></div>
@@ -12,10 +12,10 @@
 {% if week %}<h2>Latest run: week ending {{week.week}} <span class="pill {{week.status}}">{{week.status|replace('_',' ')}}</span></h2>
 <div class="card"><p style="margin-top:0">Nifty 500 {{ "%.0f"|format(week.regime.index_close) }} vs 40-week MA {{ "%.0f"|format(week.regime.ma40w) }} ({{'rising' if week.regime.ma40_rising else 'falling'}}); {{ "%.0f"|format(week.regime.breadth*100) }}% of Nifty 500 stocks above their 200 DMA.
 {% if week.regime.raw != week.regime.regime %}<br><span class="small">This week's reading is {{week.regime.raw}}, but an upgrade needs two weekly closes, so it stays {{week.regime.regime}}.</span>{% endif %}</p>
-<p class="small">{{week.counts.passing}} of {{week.counts.universe}} stocks pass every filter · {{week.changes|length}} proposed change(s) · data as of {{week.data_as_of}}</p>
-<a class="btn" href="/weeks/{{week.week}}">Open the week</a></div>
+<p class="small">{{week.counts.passing}} of {{week.counts.universe}} stocks pass every filter · {% if week.targets %}{{week.targets.allocation|length}} stock(s) with a valid entry{% else %}{{week.changes|length}} proposed change(s){% endif %} · data as of {{week.data_as_of}}</p>
+<a class="btn" href="/weeks/{{week.week}}">Open the week</a> <a class="btn primary" href="/rebalance">Rebalance</a></div>
 {% if week.summary %}<h2>Why this week looks the way it does</h2>{% include "_summary.html" %}{% endif %}{% else %}
-<div class="card empty">No weekly run yet. It runs every Saturday at 08:00 IST, or start one now.</div>{% endif %}
+<div class="card empty">No weekly run yet. It runs every Friday at 18:30 IST, or start one now.</div>{% endif %}
 <h2>Data freshness</h2>
 <div class="tablewrap"><table><tbody>
 <tr><th>Prices (NSE via Yahoo, automatic)</th><td>{% if week %}up to <strong>{{week.data_as_of|ist}}</strong> close · {{week.prices_count or week.counts.universe}} stocks{% else %}not downloaded yet{% endif %}</td></tr>
@@ -25,7 +25,7 @@
 <tr><th>Next scheduled run</th><td>{{next_run}} (reviews that week's Friday close)</td></tr>
 </tbody></table></div>
 {% if week and week.funnel %}<h2>This week's funnel</h2>{% include "_funnel.html" %}<p class="small"><a href="/weeks/{{week.week}}/screen">See every stock and which factors passed or failed</a></p>{% endif %}
-<h2>Run</h2><div class="card"><form method="post" action="/run"><button class="primary">Run the weekly review now</button></form>
-<p class="small">This recomputes a week that is still pending. A week you have signed off is never rebuilt from here.</p>
+<h2>Run</h2><div class="card"><form method="post" action="/run"><button class="primary">Run the weekly ranking now</button></form>
+<p class="small">Recomputes this week's ranking and target from the latest prices. It never touches your holdings.</p>
 <span class="small">{% if last_run %}Last run {{last_run.started|ist}}: <span class="pill {{last_run.status}}">{{last_run.status}}</span> <a href="/runs">details</a>{% endif %}</span></div>
 {% endblock %}

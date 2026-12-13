@@ -377,10 +377,8 @@ def _inr(x: float) -> str:
     return f"₹{x:,.0f}"
 
 
-def summarize(p: dict, cfg: dict) -> list[dict]:
-    """Plain-English account of the week: the regime and why, the funnel, and why each kind of
-    change was or was not proposed. Each item is {"title", "text"}."""
-    reg, out = p["regime"], []
+def regime_summary(reg: dict) -> dict:
+    """The regime and the rule behind it, in plain English."""
     name = reg["regime"]
     trend = (f"Nifty 500 closed at {reg['index_close']:,.0f}, {'above' if reg['above_ma40'] else 'below'} its 40-week "
              f"average of {reg['ma40w']:,.0f}, and that average is {'rising' if reg['ma40_rising'] else 'falling'}")
@@ -401,7 +399,14 @@ def summarize(p: dict, cfg: dict) -> list[dict]:
     if reg["raw"] != name:
         text += (f" This week's reading alone is {reg['raw'].capitalize()}, but the strategy only moves up one level "
                  f"after two weekly closes in the better regime, so it stays {name.capitalize()}.")
-    out.append({"title": f"Market regime: {name.capitalize()}", "text": text})
+    return {"title": f"Market regime: {name.capitalize()}", "text": text}
+
+
+def summarize(p: dict, cfg: dict) -> list[dict]:
+    """Plain-English account of the week: the regime and why, the funnel, and why each kind of
+    change was or was not proposed. Each item is {"title", "text"}."""
+    out = [regime_summary(p["regime"])]
+    name = p["regime"]["regime"]
 
     f = p.get("funnel") or []
     filters = [x for x in f if x.get("key")]

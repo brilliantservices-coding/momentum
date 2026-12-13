@@ -112,7 +112,7 @@ def test_portal_reconcile_and_override(portal):
     form = {"sel_NEWONE": "on", "side_NEWONE": "BUY", "qty_NEWONE": "10", "price_NEWONE": "400.02", "stop_NEWONE": "370",
             "sel_WEAK": "on", "side_WEAK": "SELL", "qty_WEAK": "", "price_WEAK": "50"}
     review = client.post("/orders/review", data=form).text
-    assert "Confirm override orders" in review and "400.0" in review and "WEAK: enter a quantity" in review
+    assert "Confirm orders" in review and "400.0" in review and "WEAK: enter a quantity" in review
     assert "Amber" in review
     assert not any(p == "/order" for p, _ in sent)
     # sending needs the confirm box
