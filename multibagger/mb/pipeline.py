@@ -228,10 +228,10 @@ def advance(store, agent_id: str, status: str, summary: dict | None = None, pid:
     stop = None
     if (store.get("control", "global") or {}).get("killed"):
         stop = "kill switch is on"
+    elif status == "limited" or (summary or {}).get("stopped_by") in WAIT_STOPS:
+        return wait(store, doc, agent_id, summary or {})
     elif status != "succeeded":
         stop = f"{agent_id} {status}" + (f": {(summary or {}).get('error')}" if (summary or {}).get("error") else "")
-    elif (summary or {}).get("stopped_by") == "daily cap":
-        stop = "the daily LLM cap was reached"
     if stop:
         doc.update(status="stopped", finished=now_iso(), current=None, note=stop[:300])
         store.set("control", "pipeline", doc)
@@ -241,7 +241,7 @@ def advance(store, agent_id: str, status: str, summary: dict | None = None, pid:
         doc.update(status="finished", finished=now_iso(), current=None)
         store.set("control", "pipeline", doc)
         return "pipeline finished"
-    doc.update(current=nxt)
+    doc.update(current=nxt, waits=0, resume_at=None)  # a stage that finished starts the wait count again
     store.set("control", "pipeline", doc)  # the hand-off first, so a quick run finds it
     try:
         control.run_now(nxt, env={"MB_PIPELINE": pid})
@@ -256,7 +256,7 @@ def advance(store, agent_id: str, status: str, summary: dict | None = None, pid:
 
 def cancel(store, by: str = "portal") -> dict:
     doc = state(store)
-    if doc.get("status") == "running":
+    if doc.get("status") in ("running", "waiting"):
         doc.update(status="stopped", finished=now_iso(), current=None, note=f"stopped by {by}")
         store.set("control", "pipeline", doc)
     return doc
@@ -266,3 +266,95 @@ def auto_after_schedule(store) -> bool:
     """Settings: after a scheduled stage run, carry on with the later stages that have work ready."""
     from . import llm
     return bool(llm.get_settings(store).get("pipeline_auto"))
+
+
+# ---- Waiting out AI limits, and the 10-minute tick that keeps the pipeline going without anyone watching.
+WAIT_STOPS = ("usage limit", "model unavailable", "daily cap")
+MAX_WAITS = 12          # about a day of hourly waits, then the pipeline gives up and says why
+WAIT_MINUTES = 60       # when the provider gives no reset time
+RESET_MARGIN_MINUTES = 5
+
+
+def _resume_at(summary: dict) -> tuple[str, str]:
+    """When to try again, and why: the provider's reset time (+5 min), the next IST day for the daily cap,
+    else an hour from now."""
+    from datetime import datetime, timedelta, timezone
+    from . import llm
+    now = datetime.now(timezone.utc)
+    stop = (summary or {}).get("stopped_by") or "usage limit"
+    if stop == "daily cap":
+        ist = timezone(timedelta(hours=5, minutes=30))
+        tomorrow = (now.astimezone(ist) + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+        return tomorrow.astimezone(timezone.utc).isoformat(timespec="seconds"), "daily AI spending cap reached"
+    reset = (summary or {}).get("resume_at") or llm.LAST_LIMIT.get("resume_at")
+    if reset:
+        try:
+            at = datetime.fromisoformat(reset) + timedelta(minutes=RESET_MARGIN_MINUTES)
+            if at > now:
+                return at.isoformat(timespec="seconds"), "AI usage limit (resets at the time the provider gave)"
+        except ValueError:
+            pass
+    return (now + timedelta(minutes=WAIT_MINUTES)).isoformat(timespec="seconds"), \
+        "AI usage limit or model unavailable"
+
+
+def wait(store, doc: dict, agent_id: str, summary: dict) -> str:
+    """The stage stopped because the AI can't be used right now: the pipeline waits and resumes this same
+    stage later (the 10-minute tick starts it), instead of handing over or stopping."""
+    attempts = int(doc.get("waits") or 0) + 1
+    doc["steps"] = list(doc.get("steps") or []) + [{"agent": agent_id, "status": "waiting", "at": now_iso(),
+                                                     "why": str((summary or {}).get("stopped_by") or "usage limit")}]
+    if attempts > MAX_WAITS:
+        doc.update(status="stopped", finished=now_iso(), current=None,
+                   note=f"gave up after {MAX_WAITS} waits for the AI limit at {agent_id}")
+        store.set("control", "pipeline", doc)
+        return f"pipeline stopped: {doc['note']}"
+    at, why = _resume_at(summary)
+    doc.update(status="waiting", current=agent_id, resume_at=at, waits=attempts, note=f"{why}; resumes {agent_id}")
+    store.set("control", "pipeline", doc)
+    return f"pipeline waiting: {agent_id} resumes at {at}"
+
+
+def wait_new(store, agent_id: str, summary: dict, by: str) -> str:
+    """A scheduled stage hit the AI limit with "run the later stages" on: a pipeline that waits for it."""
+    pid = f"{now_iso()[:16]}-{uuid.uuid4().hex[:4]}"
+    doc = {"id": pid, "run_id": pid, "status": "running", "started": now_iso(), "by": by, "from": agent_id,
+           "only_ready": True, "steps": [], "current": agent_id}
+    return wait(store, doc, agent_id, summary)
+
+
+def resume(store, by: str = "tick") -> str:
+    """Starts the waiting stage again (the tick when resume_at has passed, or Resume now on the overview)."""
+    from . import control
+    doc = state(store)
+    if doc.get("status") != "waiting":
+        return "not waiting"
+    if (store.get("control", "global") or {}).get("killed"):
+        doc.update(status="stopped", finished=now_iso(), current=None, note="kill switch is on")
+        store.set("control", "pipeline", doc)
+        return "pipeline stopped: kill switch is on"
+    cur = doc.get("current")
+    doc.update(status="running", resumed=now_iso(), resumed_by=by)
+    store.set("control", "pipeline", doc)
+    try:
+        control.run_now(cur, env={"MB_PIPELINE": _pid(doc)})
+    except control.AlreadyRunning:
+        return f"pipeline: {cur} already running, waiting for it"
+    except Exception as exc:
+        doc.update(status="stopped", finished=now_iso(), current=None, note=f"could not start {cur}: {exc}"[:300])
+        store.set("control", "pipeline", doc)
+        return f"pipeline stopped: could not start {cur}"
+    return f"pipeline resumed: started {cur}"
+
+
+def tick(store) -> str:
+    """Every 10 minutes (Cloud Scheduler -> mb-guard /hooks/tick): resume a waiting pipeline whose time has
+    come, and recover a running one whose stage ended unnoticed. Does nothing when the pipeline is idle."""
+    doc = state(store)
+    if doc.get("status") == "waiting":
+        if (doc.get("resume_at") or "") <= now_iso():
+            return resume(store, by="tick")
+        return f"waiting until {doc.get('resume_at')}"
+    if doc.get("status") == "running":
+        return reconcile(store) or "running"
+    return "idle"

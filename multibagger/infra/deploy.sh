@@ -186,6 +186,17 @@ $G run deploy mb-guard --region="$REGION" --image="$IMAGE" --service-account="$S
 GUARD_URL=$($G run services describe mb-guard --region="$REGION" --format='value(status.url)')
 $G run services add-iam-policy-binding mb-guard --region="$REGION" --member="serviceAccount:$SA_PUSH" \
   --role=roles/run.invoker >/dev/null
+# Pipeline tick: every 10 minutes the guard resumes a pipeline waiting out an AI limit and recovers a stage
+# that ended unnoticed (mb/pipeline.py tick). Cheap: an idle pipeline returns at once.
+$G run services add-iam-policy-binding mb-guard --region="$REGION" --member="serviceAccount:$SA_SCHED" \
+  --role=roles/run.invoker >/dev/null
+TICK_FLAGS=(--location="$REGION" --schedule="*/10 * * * *" --time-zone=Asia/Kolkata --uri="$GUARD_URL/hooks/tick"
+  --http-method=POST --oidc-service-account-email="$SA_SCHED" --oidc-token-audience="$GUARD_URL")
+if exists $G scheduler jobs describe mb-pipeline-tick --location="$REGION"; then
+  $G scheduler jobs update http mb-pipeline-tick "${TICK_FLAGS[@]}" >/dev/null
+else
+  $G scheduler jobs create http mb-pipeline-tick "${TICK_FLAGS[@]}" >/dev/null
+fi
 exists $G pubsub topics describe mb-budget || $G pubsub topics create mb-budget
 if exists $G pubsub subscriptions describe mb-budget-guard; then
   $G pubsub subscriptions update mb-budget-guard --push-endpoint="$GUARD_URL/hooks/budget" \

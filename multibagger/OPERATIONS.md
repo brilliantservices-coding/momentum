@@ -250,9 +250,19 @@ container is up ("failed to start" after 10 minutes).
 
 "Run pipeline" starts the first stage with work ready; "Run from here" runs that stage and then the later ones.
 Each stage's job carries `MB_PIPELINE`; when its run (and its own follow-up runs) end, the runner starts the
-next stage with work ready and records skipped ones in `control/pipeline`. A failure, the daily LLM cap, the
-kill switch or "Stop pipeline" ends it. Settings → Pipeline: "after a scheduled stage run, run the later stages
-that have work ready" (off by default) does the same after every scheduled run.
+next stage with work ready and records skipped ones in `control/pipeline`. A failure, the kill switch or
+"Stop pipeline" ends it. Settings → Pipeline: "after a scheduled stage run, run the later stages that have work
+ready" (off by default) does the same after every scheduled run.
+
+AI limits don't end the pipeline. When the model answers with a usage/rate limit or overload (429/529, "hit
+your 5-hour limit"), the AI stage (extraction, analyst, red team, theme) stops at once instead of trying every
+stock, the run ends as "limited" (not failed), and the pipeline goes to **waiting** on that same stage. It
+resumes at the reset time the provider gave plus 5 minutes, or an hour later when none was given; the daily
+LLM cap waits until 00:05 IST. Cloud Scheduler job `mb-pipeline-tick` (every 10 min, OIDC as mb-scheduler)
+posts to the private `mb-guard` service's `/hooks/tick`, which resumes a waiting pipeline when it is due and
+recovers a running one whose stage ended unnoticed. After 12 waits on one stage the pipeline stops and says
+why; the count starts again at every hand-off. The overview shows the waiting state with "Resume now" and
+"Stop pipeline". A scheduled AI run that hits the limit starts a waiting pipeline when the setting above is on.
 
 ### Fact extraction (filings)
 
