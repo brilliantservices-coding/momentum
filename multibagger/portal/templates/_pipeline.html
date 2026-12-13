@@ -1,6 +1,10 @@
 {# The stage pipeline on the overview. Re-rendered in place by /pipeline/view; forms with data-inplace post by fetch. #}
 <div class="card pipehead">
-{% if pipe_run.status == 'running' %}
+{% if pipe_run.status == 'waiting' %}
+<div><span class="pill soft">pipeline waiting</span> <span class="small">{{pipe_run.note or 'waiting for the AI limit'}}: <strong>{{pipe_run.current}}</strong> resumes at {{pipe_run.resume_at|ist('%d %b %H:%M')}} (wait {{pipe_run.waits}} of 12). It carries on by itself.</span></div>
+<div class="row"><form method="post" action="/pipeline/resume" data-inplace="1"><button class="primary">Resume now</button></form>
+<form method="post" action="/pipeline/stop" data-inplace="1"><button>Stop pipeline</button></form></div>
+{% elif pipe_run.status == 'running' %}
 <div><span class="pill running">pipeline running</span> <span class="small">started {{pipe_run.started|ist}} by {{pipe_run.by}}{% if pipe_run.current %} · now at <strong>{{pipe_run.current}}</strong>{% endif %}</span></div>
 <form method="post" action="/pipeline/stop" data-inplace="1"><button>Stop pipeline</button></form>
 {% else %}
@@ -20,7 +24,7 @@
 <td class="small nowrap"><span class="pill {{'on' if a.enabled else 'off'}}" title="{{'scheduled' if a.enabled else 'schedule paused'}} · cron {{a.schedule}} (IST)">{{a.cadence}}{{ '' if a.enabled else ' · paused' }}</span></td>
 <td><div class="row nowrap">
 <form method="post" action="/agents/{{a.id}}/run" data-inplace="1"><button class="ib primary" title="Run this stage now" {{'disabled' if st in ('running', 'starting')}}>Run</button></form>
-{% if chain %}<form method="post" action="/pipeline/run" data-inplace="1"><input type="hidden" name="start" value="{{a.id}}"><button class="ib" title="Run this stage, then the later stages that have work ready" {{'disabled' if pipe_run.status == 'running'}}>From here ↓</button></form>{% endif %}
+{% if chain %}<form method="post" action="/pipeline/run" data-inplace="1"><input type="hidden" name="start" value="{{a.id}}"><button class="ib" title="Run this stage, then the later stages that have work ready" {{'disabled' if pipe_run.status in ('running', 'waiting')}}>From here ↓</button></form>{% endif %}
 <form method="post" action="/agents/{{a.id}}/stop" data-inplace="1"><button class="ib" {{'disabled' if st not in ('running', 'starting')}}>Stop</button></form>
 <form method="post" action="/agents/{{a.id}}/{{'pause' if a.enabled else 'resume'}}" data-inplace="1"><button class="ib" title="{{'Pause the schedule' if a.enabled else 'Resume the schedule'}}">{{'Pause' if a.enabled else 'Resume'}}</button></form>
 </div></td></tr>{% endmacro %}

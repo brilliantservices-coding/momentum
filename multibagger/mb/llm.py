@@ -77,6 +77,51 @@ class LLMError(RuntimeError):
     pass
 
 
+class UsageLimited(LLMError):
+    """The model can't be used right now (usage limit, rate limit, overload). The run stops at once and the
+    pipeline waits until `resume_at` (the reset time the provider gave, or an hour from now)."""
+
+    def __init__(self, message: str, resume_at: str | None = None):
+        super().__init__(message)
+        self.resume_at = resume_at
+
+
+_LIMIT = re.compile(r"\b(429|529)\b|rate.?limit|usage limit|hit your .{0,20}limit|limit reached|overloaded|"
+                    r"too many requests|quota", re.I)
+_RESETS = re.compile(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", re.I)
+LAST_LIMIT: dict = {}  # the latest usage limit seen by this process (the runner reads it when a run stops)
+
+
+def reset_time(message: str, now=None) -> str | None:
+    """The reset time in a limit message ("resets 12:50pm (UTC)"), as the next such moment in UTC."""
+    from datetime import datetime, timedelta, timezone
+    m = _RESETS.search(message or "")
+    if not m:
+        return None
+    hour, minute, ampm = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+    if ampm == "pm" and hour < 12:
+        hour += 12
+    if ampm == "am" and hour == 12:
+        hour = 0
+    if hour > 23 or minute > 59:
+        return None
+    now = now or datetime.now(timezone.utc)
+    at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if at <= now:
+        at += timedelta(days=1)
+    return at.isoformat(timespec="seconds")
+
+
+def usage_limited(exc: Exception) -> UsageLimited | None:
+    """The same error as UsageLimited when it says the model is limited or overloaded, else None."""
+    if isinstance(exc, UsageLimited):
+        return exc
+    msg = str(exc)
+    if isinstance(exc, LLMError) and _LIMIT.search(msg):
+        return UsageLimited(msg, reset_time(msg))
+    return None
+
+
 def get_settings(store=None) -> dict:
     return {**DEFAULTS, **((store or get_store()).get("control", "llm") or {})}
 
@@ -201,14 +246,22 @@ def complete_json(system: str, prompt: str, agent: str | None = None, store=None
     if spent >= float(cfg["daily_cap_usd"]):
         raise BudgetExceeded(f"daily LLM cap reached: ${spent:.2f} of ${float(cfg['daily_cap_usd']):.2f}")
     system = system + "\n\nReply with a single JSON object only, no prose before or after it."
-    if cfg["provider"] == "vertex":
-        text, cost = _via_vertex(system, prompt, cfg["model"], cfg["effort"], cfg["vertex_region"])
-    elif cfg["provider"] == "openai":
-        prices = (float(cfg["openai_price_in"]), float(cfg["openai_price_out"]))
-        text, cost, lim = _via_openai(system, prompt, cfg["model"], cfg["effort"], prices, timeout)
-        if lim:
-            store.set("control", "llm_limits", {"openai": {**lim, "at": now_iso(), "model": cfg["model"]}}, merge=True)
-    else:
-        text, cost = _via_cli(system, prompt, cfg["model"], cfg["effort"], timeout)
+    try:
+        if cfg["provider"] == "vertex":
+            text, cost = _via_vertex(system, prompt, cfg["model"], cfg["effort"], cfg["vertex_region"])
+        elif cfg["provider"] == "openai":
+            prices = (float(cfg["openai_price_in"]), float(cfg["openai_price_out"]))
+            text, cost, lim = _via_openai(system, prompt, cfg["model"], cfg["effort"], prices, timeout)
+            if lim:
+                store.set("control", "llm_limits", {"openai": {**lim, "at": now_iso(), "model": cfg["model"]}},
+                          merge=True)
+        else:
+            text, cost = _via_cli(system, prompt, cfg["model"], cfg["effort"], timeout)
+    except Exception as exc:
+        limited = usage_limited(exc if isinstance(exc, LLMError) else LLMError(f"{type(exc).__name__}: {exc}"))
+        if limited:
+            LAST_LIMIT.update(message=str(limited)[:300], resume_at=limited.resume_at, at=now_iso())
+            raise limited from exc
+        raise
     _record(store, cost, cfg["provider"], cfg["model"], agent)
     return extract_json(text)

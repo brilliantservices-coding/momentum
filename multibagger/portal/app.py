@@ -173,6 +173,7 @@ CACHE_SECONDS = int(os.getenv("MB_PAGE_CACHE_SECONDS", "300"))
 PERSISTED = ("ideas", "changes", "funnel_summary", "nse_map", "ready")
 # Built from the clock as well as the data (stages fall due), so these are rebuilt on their TTL regardless.
 TIME_BOUND = ("ready",)
+SYNC_WHEN_CHANGED = ("ready",)  # stage readiness: rebuilt in the request after any stage ran, not served stale
 SNAPSHOT_COLL = "page_cache"
 DIRTY_DOC = "_dirty"
 _stamp: dict = {"checked": 0.0, "value": ""}
@@ -265,6 +266,8 @@ def cached(key: str, fn, ttl: int | None = None):
     if hit is None:
         return _compute(key, fn)
     if time.time() - hit[0] >= (ttl or CACHE_SECONDS):
+        if key in SYNC_WHEN_CHANGED and hit[2] < _data_stamp():
+            return _compute(key, fn)  # a stage ran since: never show counts from before it
         if key in TIME_BOUND or hit[2] < _data_stamp():
             _refresh_later(key, fn)
         else:
@@ -338,7 +341,7 @@ templates.env.globals["asset_v"] = _asset_version()
 
 
 templates.env.globals["info"] = info
-OPEN_PATHS = {"/healthz", "/hooks/budget"}
+OPEN_PATHS = {"/healthz", "/hooks/budget", "/hooks/tick"}
 
 
 def current_user(request: Request) -> str:
@@ -807,10 +810,11 @@ def _pipeline_ctx(with_ready: bool = True) -> dict:
     except Exception:
         pass
     run = pipeline.state(store)
-    done = {s["agent"]: s for s in run.get("steps") or []} if run.get("status") == "running" else {}
+    active = run.get("status") in ("running", "waiting")
+    done = {s["agent"]: s for s in run.get("steps") or []} if active else {}
     order = [a for a in pipeline.ORDER if a in agents]
     stages = [{**agents[a], "ready": info.get(a) or {}, "step": done.get(a), "n_order": i + 1,
-               "current": run.get("status") == "running" and run.get("current") == a} for i, a in enumerate(order)]
+               "current": active and run.get("current") == a} for i, a in enumerate(order)]
     side = [{**agents[a], "ready": info.get(a) or {}} for a in pipeline.SIDE if a in agents]
     return {"pipe": stages, "pipe_side": side, "pipe_run": run}
 
@@ -841,7 +845,7 @@ def _pipeline_running(store) -> bool:
         pipeline.reconcile(store)  # a pipeline left "running" with nothing running carries on or stops first
     except Exception:
         pass
-    return pipeline.state(store).get("status") == "running"
+    return pipeline.state(store).get("status") in ("running", "waiting")
 
 
 @app.post("/pipeline/run")
@@ -852,7 +856,7 @@ def pipeline_run(request: Request, start: str = Form("")):
     if (store.get("control", "global") or {}).get("killed"):
         msg, ok = "Kill switch is on: release it first", False
     elif _pipeline_running(store):
-        msg, ok = "A pipeline run is already going: stop it first", False
+        msg, ok = "A pipeline run is already going (or waiting for the AI limit): stop it first", False
     else:
         doc = pipeline.start(store, first=start or None, by=user)
         ok = bool(doc.get("current")) and doc.get("status") == "running"
@@ -862,6 +866,15 @@ def pipeline_run(request: Request, start: str = Form("")):
         store.set("audit", f"{now_iso()}-pipeline-run", {"at": now_iso(), "user": user, "action": "pipeline run",
                                                          "from": start or "first ready"})
     return JSONResponse({"ok": ok, "msg": msg}) if _wants_json(request) else back("/", msg)
+
+
+@app.post("/pipeline/resume")
+def pipeline_resume(request: Request):
+    """Resume now: start the stage a pipeline is waiting on without waiting for its resume time."""
+    from mb import pipeline
+    out = pipeline.resume(get_store(), by=current_user(request))
+    msg = {"not waiting": "The pipeline isn't waiting"}.get(out, out.replace("pipeline resumed: started", "Resumed:"))
+    return JSONResponse({"ok": True, "msg": msg}) if _wants_json(request) else back("/", msg)
 
 
 @app.post("/pipeline/stop")
@@ -1712,6 +1725,17 @@ def viewers_action(request: Request, email: str, action: str):
 def costs(request: Request):
     months = get_store().list("costs", order_by="month", limit=12)
     return render(request, "costs.html", cost=_month_cost(), months=months)
+
+
+@app.post("/hooks/tick")
+def tick_hook():
+    """Cloud Scheduler every 10 minutes (OIDC, mb-scheduler): keeps a pipeline going with nobody watching.
+    Resumes a pipeline waiting out an AI limit once its time has come, and recovers a stage that ended
+    unnoticed. Only the guard service exposes this."""
+    if ROLE != "guard" and settings.backend == "gcp":
+        raise HTTPException(404)
+    from mb import pipeline
+    return {"tick": pipeline.tick(get_store())}
 
 
 @app.post("/hooks/budget")

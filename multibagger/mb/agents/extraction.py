@@ -428,4 +428,4 @@ def run(store, log) -> dict:
             "skipped_routine_or_old": len(skip), "filings_still_to_do": left,
             "stocks_still_to_do": len({sym for sym in with_work if any(f["id"] not in queued_ids for f in by_sym[sym])}),
             "stopped_by": stopped,
-            "more_to_do": bool((done or doc_done) and left and stopped != "daily cap" and not only)}
+            "more_to_do": bool((done or doc_done) and left and stopped not in ("daily cap", "model unavailable") and not only)}
