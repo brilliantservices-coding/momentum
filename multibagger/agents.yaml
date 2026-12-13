@@ -67,8 +67,8 @@ agents:
     default_enabled: false
   - id: portfolio
     name: Portfolio agent
-    description: Turns scores into buy-starter and exit tickets on the Approvals page. Never places orders.
-    schedule: "0 12 * * 6"         # Saturdays 12:00
-    cadence: weekly
+    description: Refreshes your holdings' prices and signals (add, hold, trim, exit, review) and turns scores and signals into tickets on the Approvals page. Never places orders.
+    schedule: "45 16 * * 1-6"      # Mon-Sat 16:45, after the market closes (prices for the holdings)
+    cadence: daily
     phase: 2
     default_enabled: false

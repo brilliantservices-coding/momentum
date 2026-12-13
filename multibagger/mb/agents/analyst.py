@@ -192,6 +192,10 @@ def run(store, log) -> dict:
     if asked:  # stocks requested on the stock page: first, even if unchanged or not health-qualified
         known = {c["id"]: c for c in store.list("candidates") if c["id"] in asked}
         cands = [known.get(s) or {"id": s} for s in sorted(asked)] + ([] if only else [c for c in cands if c["id"] not in asked])
+    if not only:  # holdings are analysed even when they no longer pass the screen
+        have = {c["id"] for c in cands}
+        known = {c["id"]: c for c in store.list("candidates")}
+        cands += [known.get(h["id"]) or {"id": h["id"]} for h in store.list("holdings") if h["id"] not in have]
     scores = {s["id"]: s for s in store.list("scores")}
     bands = analyst_bands(store, [c for c in cands if c["id"] not in asked], scores, asked)
     counts = {b: sum(1 for v in bands.values() if v["band"] == b) for b in ("deep", "light", "tail")}

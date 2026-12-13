@@ -119,6 +119,33 @@ def stock_name(symbol, name=None, sub: str | None = None, links: bool = True):
 
 
 templates.env.globals["stock_name"] = stock_name
+
+
+def price_spark(h: dict, w: int = 640, hgt: int = 120) -> dict | None:
+    """SVG points for a holding's recorded prices, with its buys and sells marked on the same scale."""
+    pts = [(d, float(p)) for d, p in (h.get("prices") or []) if p]
+    lots = [x for x in h.get("lots") or [] if x.get("price")]
+    days = sorted({d for d, _ in pts} | {x["date"] for x in lots})
+    if len(days) < 2:
+        return None
+    vals = [p for _, p in pts] + [float(x["price"]) for x in lots]
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    from datetime import date as _d
+    t0, t1 = _d.fromisoformat(days[0]), _d.fromisoformat(days[-1])
+    width = max((t1 - t0).days, 1)
+
+    def xy(d, p):
+        return (round(8 + (w - 16) * (_d.fromisoformat(d) - t0).days / width, 1),
+                round(8 + (hgt - 16) * (1 - (p - lo) / span), 1))
+    return {"line": " ".join(f"{x},{y}" for x, y in (xy(d, p) for d, p in pts)),
+            "marks": [{"x": xy(x["date"], float(x["price"]))[0], "y": xy(x["date"], float(x["price"]))[1],
+                       "side": x.get("side"), "tip": f"{x.get('side')} {x.get('qty'):g} at ₹{x.get('price'):g} on {x['date']}"}
+                      for x in lots],
+            "lo": lo, "hi": hi, "first": days[0], "last": days[-1], "w": w, "h": hgt}
+
+
+templates.env.globals["price_spark"] = price_spark
 templates.env.globals["ext_links"] = ext_links
 
 FLAG_LABELS = {
@@ -448,7 +475,8 @@ def render(request: Request, name: str, **ctx):
 
 
 def back(path: str, msg: str = ""):
-    return RedirectResponse(f"{path}{'?msg=' + quote(msg) if msg else ''}", status_code=303)
+    path, _, frag = path.partition("#")
+    return RedirectResponse(f"{path}{'?msg=' + quote(msg) if msg else ''}{'#' + frag if frag else ''}", status_code=303)
 
 
 _stale = control.is_stale
@@ -771,6 +799,13 @@ def overview(request: Request, msg: str = ""):
     needs = []
     if stats["pending"]:
         needs.append(("/approvals", f"{stats['pending']} buy or exit ticket{'s' if stats['pending'] != 1 else ''} to decide"))
+    from mb import holdings as _h
+    need_h = _h.needs_you(store.list("holdings"))
+    if need_h:
+        n = len(need_h)
+        needs.append(("/portfolio", f"{n} holding{'s' if n != 1 else ''} need{'s' if n == 1 else ''} a decision or a "
+                                    "purchase recorded: " + ", ".join(f"{h['id']} {h.get('signal') or 'record buy'}"
+                                                                     for h in need_h[:4])))
     if fresh.get("ann_stale"):
         needs.append(("/data", "Announcements are " + (f"{fresh['ann_age']:.0f} days old" if fresh.get("ann_age") is not None
                                                         else "not loaded") + ": check the PC download task"))
@@ -1038,7 +1073,11 @@ def approvals(request: Request, status: str = "pending"):
 
 
 @app.post("/approvals/{pid}")
-def approval_decide(request: Request, pid: str, decision: str = Form(...), note: str = Form("")):
+def approval_decide(request: Request, pid: str, decision: str = Form(...), note: str = Form(""),
+                    qty: str = Form(""), price: str = Form(""), when: str = Form("")):
+    """Approving means "I am placing this order myself". With quantity and price, the trade goes straight into the
+    portfolio tracker; without them an approved buy is listed there as "record your purchase"."""
+    from mb import holdings
     if decision not in ("approved", "rejected", "edited"):
         raise HTTPException(400)
     store = get_store()
@@ -1049,14 +1088,126 @@ def approval_decide(request: Request, pid: str, decision: str = Form(...), note:
                                  "decided": now_iso()}, merge=True)
     store.set("journal", f"{now_iso()}-{pid}", {"at": now_iso(), "proposal": pid, "symbol": p.get("symbol"),
                                                  "action": p.get("action"), "decision": decision, "note": note})
-    # Approval means "I am placing this order myself"; the holdings list drives exit checks and the 25-name cap.
-    if decision in ("approved", "edited") and p.get("symbol"):
-        if p.get("action") == "exit":
-            store.delete("holdings", p["symbol"])
-        else:
-            store.set("holdings", p["symbol"], {"symbol": p["symbol"], "tier": p.get("tier"), "size_pct": p.get("size_pct"),
-                                                "since": now_iso(), "proposal": pid}, merge=True)
-    return back("/approvals", f"Proposal {decision}. Place any order yourself with your broker.")
+    msg = f"Proposal {decision}. Place any order yourself with your broker."
+    sym = p.get("symbol")
+    if decision in ("approved", "edited") and sym:
+        side = "sell" if p.get("action") in ("exit", "trim") else "buy"
+        if qty.strip() and price.strip():
+            try:
+                holdings.record(store, sym, side, qty, price, when or None, note, current_user(request))
+                holdings.refresh(store)
+                msg = f"Recorded: {side} {qty} {sym} at ₹{price}. It is on the Portfolio page."
+            except ValueError as exc:
+                msg = f"Approved, but the trade wasn't recorded: {exc}. Add it on the Portfolio page."
+        elif side == "sell":
+            h = store.get("holdings", sym) or {}
+            if h and not h.get("lots"):  # nothing recorded: the approval is the whole record
+                store.delete("holdings", sym)
+            elif h:
+                msg += " Record the sale (quantity and price) on the Portfolio page to update the holding."
+        elif side == "buy" and not store.get("holdings", sym):
+            s = store.get("scores", sym) or {}
+            store.set("holdings", sym, {"symbol": sym, "name": s.get("name"), "tier": p.get("tier"),
+                                        "size_pct": p.get("size_pct"), "since": now_iso(), "proposal": pid, "lots": [],
+                                        "qty": 0})
+            msg += " Record what you bought on the Portfolio page."
+    return back("/approvals", msg)
+
+
+def _owner_only(request: Request):
+    if not can_act(request):
+        raise HTTPException(403, "The portfolio is private to the portal's owners.")
+
+
+@app.get("/portfolio", response_class=HTMLResponse)
+def portfolio_page(request: Request, msg: str = "", closed: int = 0):
+    """The ideas you bought: lots, profit, weight, the thesis then vs now, and what to do (signal + reasons)."""
+    from mb import holdings
+    _owner_only(request)
+    store = get_store()
+    hs = store.list("holdings")
+    order = {s: i for i, s in enumerate(holdings.SIGNALS)}
+    hs.sort(key=lambda h: (order.get(h.get("signal"), 9), -(h.get("value") or 0)))
+    for h in hs:
+        h["needs"] = h in holdings.needs_you([h])
+    shut = sorted(store.list("closed_holdings"), key=lambda h: h.get("closed") or "", reverse=True) if closed else []
+    return render(request, "portfolio.html", nav="/portfolio", rows=hs, total=holdings.summary(hs),
+                  capital=holdings.capital(store), closed=shut, v3_stages=_v3_labels()[0], show_closed=closed,
+                  msg=msg or request.query_params.get("msg", ""), today=now_iso()[:10])
+
+
+def _ret(sym: str, to: str) -> str:
+    return f"/stock/{sym}#holding" if to == "stock" else "/portfolio"
+
+
+@app.post("/portfolio/trade")
+def portfolio_trade(request: Request, symbol: str = Form(...), side: str = Form("buy"), qty: str = Form(...),
+                    price: str = Form(...), when: str = Form(""), note: str = Form(""), to: str = Form("")):
+    from mb import holdings
+    _owner_only(request)
+    store = get_store()
+    sym = symbol.upper().strip()
+    if not (store.get("holdings", sym) or store.get("scores", sym) or store.get("fundamentals", sym)
+            or store.get("candidates", sym)):
+        return back(_ret(sym, to), f"Unknown stock {sym}: use its NSE symbol")
+    try:
+        h = holdings.record(store, sym, side, qty, price, when or None, note, current_user(request))
+    except ValueError as exc:
+        return back(_ret(sym, to), f"Not recorded: {exc}")
+    holdings.refresh(store)
+    mark_stale()
+    done = " The position is closed (moved to closed holdings)." if h.get("closed") else ""
+    return back(_ret(sym, to), f"Recorded: {side} {qty} {sym} at ₹{price} on {when or 'today'}.{done}")
+
+
+@app.post("/portfolio/{symbol}/lot/{lot_id}/delete")
+def portfolio_lot_delete(request: Request, symbol: str, lot_id: str, to: str = Form("")):
+    from mb import holdings
+    _owner_only(request)
+    store = get_store()
+    sym = symbol.upper()
+    if not store.get("holdings", sym):
+        raise HTTPException(404)
+    holdings.delete_lot(store, sym, lot_id)
+    holdings.refresh(store)
+    return back(_ret(sym, to), "Trade deleted")
+
+
+@app.post("/portfolio/{symbol}/remove")
+def portfolio_remove(request: Request, symbol: str):
+    _owner_only(request)
+    get_store().delete("holdings", symbol.upper())
+    return back("/portfolio", f"{symbol.upper()} removed from the portfolio")
+
+
+@app.post("/portfolio/{symbol}/seen")
+def portfolio_seen(request: Request, symbol: str, to: str = Form("")):
+    _owner_only(request)
+    get_store().set("holdings", symbol.upper(), {"seen_at": now_iso()}, merge=True)
+    return back(_ret(symbol.upper(), to), "Marked as seen: it leaves Needs you until the signal changes")
+
+
+@app.post("/portfolio/capital")
+def portfolio_capital(request: Request, capital: str = Form("")):
+    from mb import holdings
+    _owner_only(request)
+    store = get_store()
+    try:
+        val = float(capital) if capital.strip() else None
+    except ValueError:
+        return back("/portfolio", "Capital must be a number in rupees")
+    store.set("control", "portfolio", {"capital": val, "updated": now_iso()}, merge=True)
+    holdings.refresh(store)
+    return back("/portfolio", "Capital saved: position sizes are now % of it" if val else "Capital cleared")
+
+
+@app.post("/portfolio/refresh")
+def portfolio_refresh(request: Request):
+    from mb import holdings
+    _owner_only(request)
+    out = holdings.refresh(get_store())
+    return back("/portfolio", "Signals updated" + (": " + ", ".join(out["signals_changed"]) if out["signals_changed"]
+                                                   else ", no changes"))
 
 
 @app.get("/data", response_class=HTMLResponse)
@@ -1521,7 +1672,8 @@ def stock_page(request: Request, symbol: str, msg: str = ""):
                       key=lambda c: c.get("at") or "", reverse=True)
     idea = next((r for r in store.list("idea_log", where=[("symbol", "==", sym)]) if not r.get("dropped")), None)
     data["facts"] = facts
-    return render(request, "stock.html", nav="/stock", sym=sym, **data, stage_labels={a: lbl for a, lbl, _ in STAGES},
+    holding = store.get("holdings", sym) if can_act(request) else None  # private: owners only
+    return render(request, "stock.html", holding=holding, today=now_iso()[:10], nav="/stock", sym=sym, **data, stage_labels={a: lbl for a, lbl, _ in STAGES},
                   rule_labels=RULE_LABELS, msg=msg or request.query_params.get("msg", ""), journey=journey,
                   stage_names=stage_names, scenarios=scenarios, price=price, families=families,
                   gov=gov_scored or gov_live, gov_in_score=bool(gov_scored),

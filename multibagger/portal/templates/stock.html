@@ -19,6 +19,8 @@
 <div><span>Last reviewed</span><strong>{{ memo.written|ist('%d %b %Y') if memo.written else (score.analysed|ist('%d %b %Y') if score.analysed else '–') }}</strong></div>
 </section>
 
+{% include "_holding.html" %}
+
 {% if not memo %}<div class="card journey"><h3 style="margin-top:0">{{ 'Where it stopped' if journey and journey.reached < 6 else 'How far it got' }}</h3>
 {% if journey %}<ol class="steps">{% for n in stage_names[:7] %}<li class="{{ 'done' if loop.index <= journey.reached else 'stop' if loop.index == journey.reached + 1 else '' }}">{{n}}</li>{% endfor %}</ol>
 <p style="margin:8px 0 0"><strong>Why:</strong> {{ journey.why|capitalize }}.</p>

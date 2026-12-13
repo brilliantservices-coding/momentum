@@ -1,0 +1,54 @@
+{% extends "base.html" %}{% block title %}Portfolio · Multibagger{% endblock %}{% block body %}
+<h1>Portfolio</h1>
+<p class="sub">The ideas you bought, tracked against the thesis you bought them on. Each holding gets a signal (exit, trim, review, add more or hold) from rules on the latest analysis, red flags, filings and price, with the reasons. It is private: viewers don't see it. Nothing is sent to a broker.</p>
+{% if msg %}<div class="banner">{{msg}}</div>{% endif %}
+
+<div class="kpis">
+<div class="kpi"><strong>₹{{ '{:,.0f}'.format(total.invested) }}</strong><span>invested ({{total.n}} holding{{ 's' if total.n != 1 }})</span></div>
+<div class="kpi"><strong>₹{{ '{:,.0f}'.format(total.value) }}</strong><span>value now</span></div>
+<div class="kpi"><strong class="{{ 'tick' if total.pnl >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(total.pnl) }}{% if total.pnl_pct is not none %} ({{ '%+.1f'|format(total.pnl_pct) }}%){% endif %}</strong><span>unrealised profit / loss</span></div>
+<div class="kpi"><strong>{{ '%+.1f%%'|format(total.xirr) if total.xirr is not none else '–' }}</strong><span>annualised (XIRR){% if total.realised %} · realised ₹{{ '{:+,.0f}'.format(total.realised) }}{% endif %}</span></div>
+</div>
+
+{% if rows %}<div class="card" style="overflow-x:auto;margin-top:12px"><table>
+<tr><th>Stock</th><th>Signal</th><th class="num">Qty</th><th class="num">Avg cost</th><th class="num">Price</th><th class="num">P&amp;L</th><th class="num">Weight</th><th>Held since</th><th>Score bought → now</th><th>Stage bought → now</th><th></th></tr>
+{% for h in rows %}{% set ev = h.eval or {} %}{% set th = h.thesis or {} %}<tr>
+<td>{{ stock_name(h.id, h.name) }}</td>
+<td style="min-width:240px"><span class="sig {{h.signal or 'HOLD'}}">{{ {'EXIT':'Exit','TRIM':'Trim','ADD':'Add more','REVIEW':'Review','HOLD':'Hold'}.get(h.signal, '–') }}</span>{% if h.reasons %}<div class="small" style="max-width:320px;margin-top:3px">{{h.reasons[0]}}{% if h.reasons|length > 1 %} <a href="/stock/{{h.id}}#holding">+{{h.reasons|length - 1}} more</a>{% endif %}</div>{% endif %}</td>
+{% if h.qty %}<td class="num">{{ '{:,g}'.format(h.qty) }}</td><td class="num">₹{{ '{:,.2f}'.format(h.avg_cost) }}</td><td class="num">{{ '₹{:,.2f}'.format(h.price) if h.price else '–' }}</td>
+<td class="num {{ 'tick' if (h.pnl or 0) >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(h.pnl) if h.pnl is not none else '–' }}{% if h.pnl_pct is not none %}<br><small>{{ '%+.1f'|format(h.pnl_pct) }}%</small>{% endif %}</td>
+<td class="num">{{ '%.1f%%'|format(h.weight) if h.weight is not none else '–' }}</td><td class="nowrap">{{ h.first_bought or '–' }}</td>
+{% else %}<td colspan="6"><a href="/stock/{{h.id}}#holding">Record what you bought</a> (approved {{ h.since|ist('%d %b') if h.since }})</td>{% endif %}
+<td class="nowrap">{{ '%g'|format(th.score) if th.score is not none else '–' }} → {{ '%g'|format(ev.score) if ev.score is not none else '–' }}{% if ev.score_delta %} <span class="{{ 'tick' if ev.score_delta > 0 else 'cross' }}">({{ '%+g'|format(ev.score_delta) }})</span>{% endif %}</td>
+<td class="small">{{ v3_stages.get(th.stage, th.stage) if th.stage else '–' }} → {{ v3_stages.get(ev.stage, ev.stage) if ev.stage else '–' }}</td>
+<td class="nowrap">{% if h.needs and h.lots %}<form method="post" action="/portfolio/{{h.id}}/seen" style="display:inline"><button class="small" title="Hide it from Needs you on the overview until the signal changes">Seen</button></form>{% endif %}
+{% if not h.lots %}<form method="post" action="/portfolio/{{h.id}}/remove" style="display:inline" onsubmit="return confirm('Remove {{h.id}} from the portfolio?')"><button class="small danger">Remove</button></form>{% endif %}</td>
+</tr>{% endfor %}</table></div>
+{% else %}<div class="card empty" style="margin-top:12px">No holdings yet. Record a purchase below, use "I bought this" on a stock's page, or approve a buy ticket with the quantity and price.</div>{% endif %}
+
+<div class="grid2" style="margin-top:14px">
+<div class="card"><h3 style="margin-top:0">Record a trade</h3>
+<form method="post" action="/portfolio/trade" class="tradeform"><input type="text" name="symbol" placeholder="NSE symbol, e.g. DHABRIYA" required style="flex:0 1 200px">
+<select name="side" aria-label="Buy or sell"><option value="buy">Bought</option><option value="sell">Sold</option></select>
+<input type="number" name="qty" step="any" min="0" placeholder="Quantity" required><input type="number" name="price" step="any" min="0" placeholder="Price ₹" required>
+<input type="date" name="when" value="{{today}}" aria-label="Trade date"><input type="text" name="note" placeholder="Note (optional)"><button class="primary">Record</button></form>
+<p class="small muted">The first buy freezes the thesis as it stands that day (score, stage, values, drivers, what would break it, the red team's bear case), so later signals compare "why I bought" with "what's true now".</p></div>
+<div class="card"><h3 style="margin-top:0">Capital for this strategy</h3>
+<form method="post" action="/portfolio/capital" class="tradeform"><input type="number" name="capital" step="any" min="0" value="{{ '%.0f'|format(capital) if capital else '' }}" placeholder="₹ total, e.g. 2000000"><button>Save</button></form>
+<p class="small muted">Weights and the size rules (add only below the tier's maximum, trim above 1.5x it) use this. Without it, weights are shares of what you hold here, so the size rules are skipped.</p>
+<form method="post" action="/portfolio/refresh"><button class="small">Recalculate signals now</button></form>
+<p class="small muted">Prices and signals update every weekday evening and after each analyst or red-team run.</p></div>
+</div>
+
+<details style="margin-top:14px"><summary>How the signals work</summary><div class="card small">
+<p><span class="sig EXIT">Exit</span> a hard red flag since buying, the red team rejected it, the score fell under 50 or 10+ points since buying, or the price is above the 3-year base-case value.</p>
+<p><span class="sig TRIM">Trim</span> under 1.2x upside to the base case, the position over 1.5x its tier's maximum size, or the business has turned mature or hit a cyclical peak.</p>
+<p><span class="sig REVIEW">Review</span> the analysis is over 90 days old or only a quick triage: the analyst is asked to redo it.</p>
+<p><span class="sig ADD">Add more</span> the thesis is intact (score no more than 2 below the score you bought at, no new hard flag), 1.5x+ upside, the position under its tier's maximum, and something good since buying (score up 3+, the stage moved up, or a positive filing).</p>
+<p><span class="sig HOLD">Hold</span> everything else. Exit, trim and add signals also raise a ticket on Approvals.</p></div></details>
+
+<p style="margin-top:14px"><a href="/portfolio?closed={{ 0 if show_closed else 1 }}">{{ 'Hide' if show_closed else 'Show' }} closed positions</a></p>
+{% if show_closed %}{% if closed %}<div class="card"><table><tr><th>Stock</th><th>Bought</th><th>Closed</th><th class="num">Realised</th></tr>
+{% for h in closed %}<tr><td>{{ stock_name(h.symbol, h.name) }}</td><td>{{h.first_bought}}</td><td>{{h.closed|ist('%d %b %Y')}}</td><td class="num {{ 'tick' if (h.realised or 0) >= 0 else 'cross' }}">₹{{ '{:+,.0f}'.format(h.realised or 0) }}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="small muted">No closed positions.</p>{% endif %}{% endif %}
+{% endblock %}
