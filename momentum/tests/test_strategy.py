@@ -127,8 +127,9 @@ def test_ist_and_next_run():
     from portal.app import ist, next_run
     assert ist("2026-11-07T07:00:00+00:00") == "07 Nov 2026, 12:30 IST"
     assert ist("2026-11-06") == "Fri 06 Nov 2026"
-    assert next_run(datetime(2026, 11, 7, 1, 0, tzinfo=timezone.utc)) == "Sat 07 Nov 2026, 08:00 IST"
-    assert next_run(datetime(2026, 11, 7, 3, 0, tzinfo=timezone.utc)) == "Sat 14 Nov 2026, 08:00 IST"
+    assert next_run(datetime(2026, 11, 7, 1, 0, tzinfo=timezone.utc)) == "Fri 13 Nov 2026, 18:30 IST"
+    assert next_run(datetime(2026, 11, 7, 3, 0, tzinfo=timezone.utc)) == "Fri 13 Nov 2026, 18:30 IST"
+    assert next_run(datetime(2026, 11, 13, 14, 0, tzinfo=timezone.utc)) == "Fri 20 Nov 2026, 18:30 IST"
 
 
 def test_liquid_parking_and_summary():

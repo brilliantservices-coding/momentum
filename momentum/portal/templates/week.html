@@ -1,6 +1,25 @@
 {% extends "base.html" %}{% from "_macros.html" import inr, pct, regime_pill, stock %}{% block body %}
 <h1>Week ending {{w.week}} <span class="pill {{w.status}}">{{w.status|replace('_',' ')}}</span></h1>
 <p class="sub">Regime {{ regime_pill(w.regime.regime) }} · {{w.counts.passing}} stocks pass every filter · data as of {{w.data_as_of}} · quality data: {{w.quality_source}}</p>
+{% if w.targets %}{% set t = w.targets %}
+<div class="grid">
+<div class="card stat"><div class="n">{{t.allocation|length}}</div><div class="l">Stocks with a valid entry this week</div></div>
+<div class="card stat"><div class="n">{{ "%.0f"|format(t.allocated_pct) }}%</div><div class="l">Model allocation in stocks (regime allows {{ "%.0f"|format(t.exposure_cap_pct) }}%)</div></div>
+<div class="card stat"><div class="n">{{t.top_n}}</div><div class="l">New buys only from the top {{t.top_n}}{% if t.size_mult < 1 %}, half size{% endif %}</div></div>
+</div>
+{% if w.summary %}<h2>Summary</h2>{% include "_summary.html" %}{% endif %}
+<p><a class="btn primary" href="/rebalance">Rebalance my Zerodha account against this</a></p>
+<h2>Target list</h2>
+<p class="sub">Every stock ranked inside the exit line (top {{t.rows|length}}). <strong>Buy</strong> = top {{t.top_n}} with a valid entry; <strong>wait</strong> = top {{t.top_n}}, no entry yet; <strong>keep</strong> = keep if you hold it, but no new buy. Target weight is 1% risk to the stop{% if t.size_mult < 1 %}, halved in Amber{% endif %}, capped per stock. Anything you hold that is not on this list gets an exit check on the Rebalance page.</p>
+<div class="tablewrap"><table><thead><tr><th>#</th><th>Stock</th><th>Status</th><th>Close</th><th>Stop</th><th>Target weight</th><th>Model allocation</th><th>Note</th></tr></thead><tbody>
+{% set alloc = {} %}{% for a in t.allocation %}{% set _ = alloc.update({a.symbol: a.weight_pct}) %}{% endfor %}
+{% for x in t.rows %}<tr><td class="num">{{x.rank}}</td><td>{{ stock(x.symbol, x.status=='buy') }}<div class="small">{{x.sector}}</div></td>
+<td><span class="pill act-{{ {'buy':'buy','wait':'review','keep':'hold'}[x.status] }}">{{x.status}}</span></td><td class="num">{{x.close}}</td>
+<td class="num">{{x.stop}}<div class="small">−{{x.stop_pct}}%</div></td><td class="num">{{x.weight_pct}}%</td><td class="num">{{ (alloc[x.symbol] ~ '%') if x.symbol in alloc else '' }}</td><td class="small">{{x.note}}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if w.funnel %}<h2>Funnel</h2>{% set week = w %}{% include "_funnel.html" %}{% endif %}
+<p><a class="btn" href="/weeks/{{w.week}}/screen">See every stock and its factors</a></p>
+{% else %}
 <div class="grid">
 <div class="card stat"><div class="n">{{ inr(w.book.value) }}</div><div class="l">Book value at Friday's close</div></div>
 <div class="card stat"><div class="n">{{ "%.0f"|format(w.book.exposure_after_pct) }}%</div><div class="l">In stocks after these changes (max {{ (exposure[w.regime.regime]*100)|int }}%)</div></div>
@@ -40,9 +59,10 @@
 {% if w.watchlist %}<h2>Watchlist (top ranked, no valid entry this week)</h2><div class="tablewrap"><table><thead><tr><th>Rank</th><th>Stock</th><th>Close</th><th>RS rating</th><th>Why not a buy</th></tr></thead><tbody>
 {% for s in w.watchlist %}<tr><td class="num">{{s.rank}}</td><td>{{ stock(s.symbol) }}<div class="small">{{s.sector}}</div></td><td class="num">{{s.close}}</td><td class="num">{{s.rs_rating}}</td><td>{{s.note}}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
 
+{% endif %}
 <h2>Ranking (stocks passing every filter)</h2>
 {% if w.ranking %}<div class="tablewrap"><table><thead><tr><th>#</th><th>Stock</th><th>Sector</th><th>Close</th><th>Score</th><th>RS 55</th><th>RS 123</th><th>RS rating</th><th>Weekly RSI</th></tr></thead><tbody>
-{% for r in w.ranking %}<tr{% if r.held %} class="held"{% endif %}><td class="num">{{r.rank}}</td><td>{{ stock(r.symbol) }}{% if r.held %} <span class="pill">held</span>{% endif %}</td><td class="small">{{r.sector}}</td><td class="num">{{r.close}}</td><td class="num">{{r.score}}</td><td class="num">{{ pct(r.rs55) }}</td><td class="num">{{ pct(r.rs123) }}</td><td class="num">{{r.rs_rating}}</td><td class="num">{{r.rsi_w}}</td></tr>{% endfor %}</tbody></table></div>
+{% for r in w.ranking %}<tr><td class="num">{{r.rank}}</td><td>{{ stock(r.symbol) }}{% if r.held %} <span class="pill">held</span>{% endif %}</td><td class="small">{{r.sector}}</td><td class="num">{{r.close}}</td><td class="num">{{r.score}}</td><td class="num">{{ pct(r.rs55) }}</td><td class="num">{{ pct(r.rs123) }}</td><td class="num">{{r.rs_rating}}</td><td class="num">{{r.rsi_w}}</td></tr>{% endfor %}</tbody></table></div>
 {% else %}<div class="card empty">No stock passes every filter this week.</div>{% endif %}
 <p class="small">Also check by hand before buying: NSE ASM/GSM lists, pledging, results dates, and the chart. Add anything to avoid to the exclusion list in Settings.</p>
 {% endblock %}

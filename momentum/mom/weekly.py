@@ -1,7 +1,8 @@
-"""The weekly job: `python -m mom.weekly [--force]`. Cloud Scheduler runs it on Saturday morning.
+"""The weekly job: `python -m mom.weekly [--force]`. Cloud Scheduler runs it on Friday evening.
 
-It downloads prices, computes the signals, and writes this week's proposal to `mom_weeks/{week}`
-with status "pending". The Momentum book only changes when the owner signs off in the portal.
+It downloads prices, computes the signals and the ranking, and writes the target portfolio to
+`mom_weeks/{week}` with status "ranked". It never looks at or changes your holdings: the
+Rebalance page compares the target with Zerodha on demand.
 """
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from . import data as mdata
-from . import signals, strategy
+from . import plan, signals, strategy
 from .book import get_book, get_cfg, save_book
 from .config import DEFAULTS, LIQUID
 from .store import get_store, now_iso
@@ -63,12 +64,31 @@ def build(px: dict, sectors: dict, store, today: date) -> dict:
     m = signals.metrics(px)
     quality = quality_from_fundamentals(store, sectors, cfg)
     m = strategy.rank_universe(m, cfg, quality or None, sectors)
-    proposal = strategy.propose(m, book, reg, cfg, today=today, liquid_price=px.get("liquid_price"))
-    proposal["regime"] = reg
-    proposal["funnel"] = strategy.funnel(m) + proposal.pop("funnel_tail")
-    proposal["screen"] = strategy.screen_rows(m, proposal.pop("setups"))
-    proposal["factors"] = [{"key": k, "label": l} for k, l in m.attrs["factors"]]
-    proposal["summary"] = strategy.summarize(proposal, cfg)
+    t = plan.targets(m, reg, cfg)
+    top = t["top_n"]
+    funnel = strategy.funnel(m) + [
+        {"step": f"Top {top} by momentum score" + (" (Red regime: no new buys)" if not t["buys"] else
+                                                   " (Amber regime)" if reg["regime"] == "amber" else ""),
+         "left": int(min(top, m["rank"].notna().sum()))},
+        {"step": "Valid entry this week (breakout or pullback)", "left": sum(r["status"] == "buy" for r in t["rows"])},
+        {"step": "In the model allocation", "left": len(t["allocation"])},
+    ]
+    setups = {r["symbol"]: (f"buy: {r['setup']}" if r["status"] == "buy" else f"watch: {r['note']}")
+              for r in t["rows"] if r["rank"] <= top}
+    counts = {"universe": int(len(m)), "passing": int(m["passes"].sum()),
+              "template": int(m["template"].fillna(False).sum())}
+    ranked = m[m["rank"].notna()].sort_values("rank")
+    proposal = {
+        "plan": "targets", "targets": t, "regime": reg, "funnel": funnel, "counts": counts, "changes": [],
+        "screen": strategy.screen_rows(m, setups),
+        "factors": [{"key": k, "label": l} for k, l in m.attrs["factors"]],
+        "ranking": [{"rank": int(r["rank"]), "symbol": s, "score": strategy._f(r["score"]),
+                     "close": strategy._f(r["close"]), "sector": r["sector"], "rs55": strategy._f(100 * r["rs55"], 1),
+                     "rs123": strategy._f(100 * r["rs123"], 1), "rs_rating": int(r["rs_rating"]),
+                     "rsi_w": int(round(r["rsi_w"]))} for s, r in ranked.head(cfg["exit_rank"]).iterrows()],
+        "liquid_price": px.get("liquid_price"),
+    }
+    proposal["summary"] = plan.summarize(t, counts, funnel, strategy.regime_summary(reg))
     fmeta = store.get("control", "fundamentals") or {}
     proposal["quality_source"] = (f"{len(quality)} stocks from the Screener export uploaded {fmeta.get('imported', '')}"
                                   if quality else "none uploaded")
@@ -134,14 +154,17 @@ def run(force: bool = False, px: dict | None = None, sectors: dict | None = None
             if w["id"] != wid:
                 store.set("mom_weeks", w["id"], {"status": "superseded", "superseded_by": wid}, merge=True)
         screen = {"week": wid, "factors": proposal.pop("factors"), "rows": proposal.pop("screen"), "created": now_iso()}
-        doc = {"week": wid, "status": "pending", "created": now_iso(), "run_id": run_id,
+        doc = {"week": wid, "status": "ranked", "created": now_iso(), "run_id": run_id,
                "data_as_of": str(px["close"].index[-1].date()), "universe_updated": universe_updated,
                "prices_count": int(px["close"].shape[1]), "universe_count": len(sectors), **proposal}
         store.set("mom_weeks", wid, doc)
         store.set("mom_screens", wid, screen)
-        store.set("mom_perf", wid, {"week": wid, "value": proposal["book"]["value"],
+        chk = (store.get("mom_kite", "last") or {}).get("check") or {}
+        value = (sum(float(h.get("qty") or 0) * float(h.get("last") or 0) for h in chk.get("holdings") or [])
+                 + float(chk.get("cash_available") or 0)) if chk else None
+        store.set("mom_perf", wid, {"week": wid, "account_value": value or None,
                                     "nifty500": float(px["nifty500"].iloc[-1]), "nifty50": float(px["nifty50"].iloc[-1])})
-        summary = {"week": wid, "regime": proposal["regime"]["regime"], "changes": len(proposal["changes"]),
+        summary = {"week": wid, "regime": proposal["regime"]["regime"], "buy_now": len(proposal["targets"]["allocation"]),
                    "passing": proposal["counts"]["passing"]}
         status = "succeeded"
         log.info("week %s: %s", wid, summary)

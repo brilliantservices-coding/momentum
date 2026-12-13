@@ -1,4 +1,4 @@
-"""End to end in local mode: weekly run, portal pages, sign-off updates the Momentum book."""
+"""End to end in local mode: the Friday ranking run and the portal pages."""
 from datetime import date
 
 from fastapi.testclient import TestClient
@@ -9,18 +9,23 @@ from mom.store import get_store
 from synth import market, sectors
 
 
-def test_weekly_run_and_signoff():
+def test_weekly_run_ranks_without_touching_holdings():
     px = market()
     store = get_store()
     store.set("mom_settings", "current", {"min_turnover_cr": 1.0})
-    out = weekly.run(px=px, sectors=sectors(px), today=date(2026, 11, 7))
+    book_before = get_book(store)
+    out = weekly.run(px=px, sectors=sectors(px), today=date(2026, 11, 6))  # Friday evening
     assert out["status"] == "succeeded", out
     wid = out["week"]
     assert wid == "2026-11-06"
     w = store.get("mom_weeks", wid)
-    assert w["status"] == "pending" and w["ranking"]
-    buys = [c for c in w["changes"] if c["type"] == "buy"]
-    assert buys
+    assert w["status"] == "ranked" and w["ranking"] and w["changes"] == []
+    t = w["targets"]
+    assert t["rows"] and all(r["stop"] < r["close"] and 0 < r["weight_pct"] <= 10 for r in t["rows"])
+    assert [r["rank"] for r in t["rows"]] == sorted(r["rank"] for r in t["rows"])
+    assert t["allocation"] and t["allocated_pct"] <= t["exposure_cap_pct"]
+    assert all(r["status"] == "keep" for r in t["rows"] if r["rank"] > t["top_n"])
+    assert get_book(store) == book_before  # the run never changes the book
 
     from portal.app import app
     client = TestClient(app)
@@ -28,42 +33,37 @@ def test_weekly_run_and_signoff():
     assert len(sc["rows"]) == 60 and all(len(r["f"]) == len(sc["factors"]) for r in sc["rows"])
     f = w["funnel"]
     assert f[0]["left"] == 60 and all(a["left"] >= b["left"] for a, b in zip(f, f[1:]))
-    assert f[-1]["left"] == len(buys)
+    assert f[-1]["left"] == len(t["allocation"])
     assert f[len(sc["factors"])]["left"] == w["counts"]["passing"]
-    for path in ("/", "/weeks", f"/weeks/{wid}", f"/weeks/{wid}/screen", "/book", "/runs", "/settings", "/healthz"):
+    for path in ("/", "/weeks", f"/weeks/{wid}", f"/weeks/{wid}/screen", "/book", "/runs", "/settings", "/healthz",
+                 "/rebalance"):
         r = client.get(path)
         assert r.status_code == 200, (path, r.text[:500])
-    assert "Sign off ticked changes" in client.get(f"/weeks/{wid}").text
+    page = client.get(f"/weeks/{wid}").text
+    assert "Target list" in page and "Sign off" not in page and "Rebalance my Zerodha" in page
     home = client.get("/").text
-    assert "IST" in home and "UTC" not in home and "Next scheduled run" in home
+    assert "IST" in home and "UTC" not in home and "Next scheduled run" in home and "Fri" in home
     assert "Failed: Weekly RSI above 60" in client.get(f"/weeks/{wid}/screen").text
-    assert w["summary"] and "Why this week looks the way it does" in home
+    assert w["summary"] and any(x["title"] == "Target portfolio" for x in w["summary"])
+    assert "No money to manage" in client.get("/rebalance").text  # nothing read from Zerodha yet
+    assert weekly.run(px=px, sectors=sectors(px), today=date(2026, 11, 7))["status"] == "succeeded"  # rerun same week
 
-    first, second = buys[0], buys[1] if len(buys) > 1 else None
-    form = {f"ok_{first['id']}": "on", f"qty_{first['id']}": "7", f"price_{first['id']}": str(first["price"] + 1),
-            "note": "test", "action": "signoff"}
-    r = client.post(f"/weeks/{wid}/signoff", data=form, follow_redirects=False)
-    assert r.status_code == 303
+
+def test_legacy_week_signoff_still_works():
+    store = get_store()
+    wid = "2026-10-30"
+    store.set("mom_weeks", wid, {"week": wid, "status": "pending", "regime": {"regime": "green"}, "counts": {"passing": 1}, "book": {"value": 1e6, "exposure_after_pct": 0, "heat_after_pct": 0, "cash_after": 1e6},
+                                 "changes": [{"id": "c1", "type": "buy", "symbol": "S058", "qty": 5, "price": 100.0,
+                                              "stop": 92.0, "sector": "IT", "reasons": ["test"]}]})
+    from portal.app import app
+    client = TestClient(app)
+    cash = get_book(store)["cash"]
+    form = {"ok_c1": "on", "qty_c1": "7", "price_c1": "101", "note": "test", "action": "signoff"}
+    assert client.post(f"/weeks/{wid}/signoff", data=form, follow_redirects=False).status_code == 303
     book = get_book(store)
-    assert book["positions"][first["symbol"]]["qty"] == 7
-    assert abs(book["cash"] - (1_000_000 - 7 * (first["price"] + 1))) < 0.01
-    if second:
-        assert second["symbol"] not in book["positions"]
-    w = store.get("mom_weeks", wid)
-    assert w["status"] == "signed_off" and first["id"] in w["applied"]
-    assert store.list("mom_journal")
-    # a second sign-off is refused
-    r = client.post(f"/weeks/{wid}/signoff", data=form, follow_redirects=True)
-    assert "not pending" in r.text
-    assert client.get("/book").status_code == 200
-
-    # next week: the held stock is reviewed, nothing crashes, a signed-off week is not overwritten
-    assert weekly.run(px=px, sectors=sectors(px), today=date(2026, 11, 7))["status"] == "skipped"
-    out2 = weekly.run(px=px, sectors=sectors(px), today=date(2026, 11, 14))
-    assert out2["status"] == "succeeded"
-    w2 = store.get("mom_weeks", out2["week"])
-    assert any(h["symbol"] == first["symbol"] for h in w2["holds"]) or \
-        any(c["symbol"] == first["symbol"] for c in w2["changes"])
+    assert book["positions"]["S058"]["qty"] == 7 and abs(book["cash"] - (cash - 707)) < 0.01
+    assert "not pending" in client.post(f"/weeks/{wid}/signoff", data=form, follow_redirects=True).text
+    store.delete("mom_weeks", wid)
 
 
 def test_settings_and_auth(monkeypatch):

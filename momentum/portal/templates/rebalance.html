@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% from "_macros.html" import inr, pct, regime_pill, stock %}{% block body %}
+<h1>Rebalance</h1>
+<p class="sub">Turns the latest Friday ranking{% if week %} (week ending <a href="/weeks/{{week.week}}">{{week.week}}</a>){% endif %} into a decision for every stock you hold in Zerodha, using the cash you have. Run it whenever you like: after the Friday run, after adding money, or after trading by hand.</p>
+
+<div class="card"><div class="row" style="align-items:center">
+<form method="post" action="/reconcile/refresh?next=rebalance"><button class="primary">Refresh from Zerodha</button></form>
+<span class="small">{% if checked_at %}Holdings and cash read {{checked_at|ist}}.{% else %}Not read yet.{% endif %} Reading places nothing.</span></div>
+<form method="get" action="/rebalance" class="row" style="margin-top:10px;align-items:center">
+<label class="small">Money to use (₹) <input type="text" name="cash" value="{{ '%.0f'|format(cash_override) if cash_override is not none else '' }}" size="10" inputmode="decimal" placeholder="{{ '%.0f'|format(kite_cash) if kite_cash is not none else '' }}"></label>
+<button>Recalculate</button><span class="small">Leave empty to use Zerodha's available cash{% if kite_cash is not none %} ({{ inr(kite_cash) }}){% endif %}. Enter a different amount to plan for money you are about to add, or to keep some aside.</span></form>
+</div>
+
+{% if not r.ready %}<div class="card empty">{{r.why}}</div>{% else %}
+<div class="grid">
+<div class="card stat"><div class="n">{{ regime_pill(r.regime) }}</div><div class="l">Regime · stocks up to {{ "%.0f"|format(r.cap_pct) }}%{% if r.regime=='amber' %} · top {{r.top_n}}, half size{% endif %}</div></div>
+<div class="card stat"><div class="n">{{ inr(r.value) }}</div><div class="l">Managed value (holdings + cash{% if r.not_managed %}, keep-out list excluded{% endif %})</div></div>
+<div class="card stat"><div class="n">{{ "%.0f"|format(r.stocks_after_pct) }}%</div><div class="l">In stocks after these orders</div></div>
+<div class="card stat"><div class="n">{{ inr(r.cash_after) }}</div><div class="l">Cash after (keeps {{ inr(r.buffer) }} for charges)</div></div>
+</div>
+
+<form method="post" action="/orders/review"><input type="hidden" name="origin" value="rebalance">
+<h2>Decisions</h2>
+<div class="tablewrap"><table><thead><tr><th><input type="checkbox" class="pickall" data-group="r" title="Select or clear all" aria-label="Select all"></th><th>Stock</th><th>Decision</th><th>Held</th><th>Weight now → after (target)</th><th>Avg → last</th><th>Why</th><th>Order</th></tr></thead><tbody>
+{% for x in r.rows %}<tr>
+<td>{% if x.qty and x.action not in ('HOLD','REVIEW') %}<input type="checkbox" class="pick" data-group="r" name="sel_{{x.symbol}}" checked>{% endif %}</td>
+<td>{{ stock(x.symbol, True) }}<div class="small">{{x.sector or ''}}{% if x.rank %} · rank {{x.rank}}{% endif %}</div></td>
+<td><span class="pill act-{{x.action|lower}}">{{x.action}}</span>{% if x.qty and x.action not in ('HOLD','REVIEW') %}<div class="small">{{x.qty}} sh</div>{% endif %}</td>
+<td class="num">{{x.held}}</td>
+<td class="num">{{ "%.1f"|format(x.weight) }}% → {{ "%.1f"|format(x.after_pct) }}%{% if x.target %}<div class="small">target {{x.target}}%</div>{% endif %}</td>
+<td class="num">{{x.avg if x.avg is not none else '–'}} → {{x.last if x.last is not none else '–'}}{% if x.pnl_pct is not none %}<div class="small">{{ pct(x.pnl_pct) }}</div>{% endif %}</td>
+<td class="small">{{ x.reasons|join('; ') }}</td>
+<td class="nowrap">{% if x.action not in ('HOLD','REVIEW') %}<input type="hidden" name="side_{{x.symbol}}" value="{{x.side}}"><strong class="{{ 'cross' if x.side=='SELL' else 'tick' }}">{{x.side}}</strong>
+<input type="text" name="qty_{{x.symbol}}" value="{{x.qty}}" size="5" inputmode="numeric" aria-label="quantity">
+<input type="text" name="price_{{x.symbol}}" value="{{x.price or ''}}" size="7" placeholder="limit ₹" inputmode="decimal" aria-label="limit price">
+{% if x.side=='BUY' and x.stop %}<div class="small">stop {{x.stop}}</div>{% endif %}<input type="hidden" name="stop_{{x.symbol}}" value="{{x.stop or ''}}">{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<p><button class="primary">Review selected orders</button> <span class="small">Nothing is sent until you confirm on the next page. Sells are sent first. After buys fill, set their stops from Reconcile → Stop-losses.</span></p>
+</form>
+
+{% if r.skipped %}<h2>Not bought</h2><div class="tablewrap"><table><thead><tr><th>Stock</th><th>Rank</th><th>Why not</th></tr></thead><tbody>
+{% for s in r.skipped %}<tr><td>{{ stock(s.symbol) }}</td><td class="num">{{s.rank or ''}}</td><td class="small">{{s.why}}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if r.waiting %}<h2>Top-ranked, waiting for an entry</h2><p class="sub">In the top {{r.top_n}} but no breakout or pullback this week, so no buy yet.</p><div class="tablewrap"><table><thead><tr><th>Rank</th><th>Stock</th><th>Close</th><th>Why waiting</th></tr></thead><tbody>
+{% for s in r.waiting %}<tr><td class="num">{{s.rank}}</td><td>{{ stock(s.symbol) }}<div class="small">{{s.sector}}</div></td><td class="num">{{s.close}}</td><td class="small">{{s.note}}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if r.not_managed %}<h2>Kept out of the rebalance</h2><p class="sub">On the keep-out list in <a href="/settings">Settings</a>: never sold or added to, and not counted in the money above.</p>
+<div class="tablewrap"><table><thead><tr><th>Stock</th><th>Qty</th><th>Last</th></tr></thead><tbody>{% for s in r.not_managed %}<tr><td>{{ stock(s.symbol) }}</td><td class="num">{{s.qty}}</td><td class="num">{{s.last}}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endif %}
+<script>document.querySelectorAll('.pickall').forEach(a=>a.addEventListener('change',()=>document.querySelectorAll('.pick[data-group="'+a.dataset.group+'"]').forEach(c=>c.checked=a.checked)));</script>
+{% endblock %}
