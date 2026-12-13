@@ -82,8 +82,11 @@ def run(agent_id: str, force: bool = False) -> dict:
                         f"run {status}{' (' + str(summary.get('stopped_by')) + ')' if summary.get('stopped_by') else ''}")
     if status == "succeeded" and not summary.get("more_to_do") and summary.get("stopped_by") != "daily cap":
         waiting = requests.queued(store, agent_id)
-        if waiting:  # stock-page requests that arrived while this run was busy: a run for just those
+        if waiting:  # stock-page requests still waiting (their own run never started): a run for just those
             summary["next_run"] = _continue(store, agent_id, run_id, symbols=waiting)
+            if str(summary["next_run"]).startswith("started"):
+                for sym in waiting:
+                    requests.started(store, agent_id, sym)
             log.info("requested stocks waiting (%s): %s", ", ".join(waiting), summary["next_run"])
     finished = now_iso()
     duration = round(time.monotonic() - t0, 1)
@@ -139,7 +142,7 @@ def _continue(store, agent_id: str, run_id: str, symbols=None) -> str:
     if os.getenv("MB_PIPELINE"):
         env["MB_PIPELINE"] = os.environ["MB_PIPELINE"]
     try:
-        control.run_now(agent_id, exclude=run_id, env=env)
+        control.run_now(agent_id, exclude=run_id, env=env, alongside=bool(symbols))
     except Exception as exc:
         return f"not started: {type(exc).__name__}: {str(exc)[:200]}"
     return f"started (run {depth} of the chain)"
