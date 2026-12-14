@@ -6,8 +6,8 @@
 <div class="kpis">
 <div class="kpi"><strong>₹{{ '{:,.0f}'.format(total.invested) }}</strong><span>invested ({{total.n}} holding{{ 's' if total.n != 1 }})</span></div>
 <div class="kpi"><strong>₹{{ '{:,.0f}'.format(total.value) }}</strong><span>value now</span></div>
-<div class="kpi"><strong class="{{ 'tick' if total.pnl >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(total.pnl) }}{% if total.pnl_pct is not none %} ({{ '%+.1f'|format(total.pnl_pct) }}%){% endif %}</strong><span>unrealised profit / loss</span></div>
-<div class="kpi"><strong>{{ '%+.1f%%'|format(total.xirr) if total.xirr is not none else '–' }}</strong><span>annualised (XIRR){% if total.realised %} · realised ₹{{ '{:+,.0f}'.format(total.realised) }}{% endif %}</span></div>
+<div class="kpi"><strong class="{{ 'tick' if total.pnl >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(total.pnl) }}{% if total.pnl_pct is number %} ({{ '%+.1f'|format(total.pnl_pct) }}%){% endif %}</strong><span>unrealised profit / loss</span></div>
+<div class="kpi"><strong>{{ '%+.1f%%'|format(total.xirr) if total.xirr is number else '–' }}</strong><span>annualised (XIRR){% if total.realised %} · realised ₹{{ '{:+,.0f}'.format(total.realised) }}{% endif %}</span></div>
 </div>
 
 {% if rows %}<div class="card" style="overflow-x:auto;margin-top:12px"><table>
@@ -16,10 +16,10 @@
 <td>{{ stock_name(h.id, h.name) }}</td>
 <td style="min-width:240px"><span class="sig {{h.signal or 'HOLD'}}">{{ {'EXIT':'Exit','TRIM':'Trim','ADD':'Add more','REVIEW':'Review','HOLD':'Hold'}.get(h.signal, '–') }}</span>{% if h.reasons %}<div class="small" style="max-width:320px;margin-top:3px">{{h.reasons[0]}}{% if h.reasons|length > 1 %} <a href="/stock/{{h.id}}#holding">+{{h.reasons|length - 1}} more</a>{% endif %}</div>{% endif %}</td>
 {% if h.qty %}<td class="num">{{ '{:,g}'.format(h.qty) }}</td><td class="num">₹{{ '{:,.2f}'.format(h.avg_cost) }}</td><td class="num">{{ '₹{:,.2f}'.format(h.price) if h.price else '–' }}</td>
-<td class="num {{ 'tick' if (h.pnl or 0) >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(h.pnl) if h.pnl is not none else '–' }}{% if h.pnl_pct is not none %}<br><small>{{ '%+.1f'|format(h.pnl_pct) }}%</small>{% endif %}</td>
-<td class="num">{{ '%.1f%%'|format(h.weight) if h.weight is not none else '–' }}</td><td class="nowrap">{{ h.first_bought or '–' }}</td>
+<td class="num {{ 'tick' if (h.pnl or 0) >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(h.pnl) if h.pnl is number else '–' }}{% if h.pnl_pct is number %}<br><small>{{ '%+.1f'|format(h.pnl_pct) }}%</small>{% endif %}</td>
+<td class="num">{{ '%.1f%%'|format(h.weight) if h.weight is number else '–' }}</td><td class="nowrap">{{ h.first_bought or '–' }}</td>
 {% else %}<td colspan="6"><a href="/stock/{{h.id}}#holding">Record what you bought</a> (approved {{ h.since|ist('%d %b') if h.since }})</td>{% endif %}
-<td class="nowrap">{{ '%g'|format(th.score) if th.score is not none else '–' }} → {{ '%g'|format(ev.score) if ev.score is not none else '–' }}{% if ev.score_delta %} <span class="{{ 'tick' if ev.score_delta > 0 else 'cross' }}">({{ '%+g'|format(ev.score_delta) }})</span>{% endif %}</td>
+<td class="nowrap">{{ '%g'|format(th.score) if th.score is number else '–' }} → {{ '%g'|format(ev.score) if ev.score is number else '–' }}{% if ev.score_delta %} <span class="{{ 'tick' if ev.score_delta > 0 else 'cross' }}">({{ '%+g'|format(ev.score_delta) }})</span>{% endif %}</td>
 <td class="small">{{ v3_stages.get(th.stage, th.stage) if th.stage else '–' }} → {{ v3_stages.get(ev.stage, ev.stage) if ev.stage else '–' }}</td>
 <td class="nowrap">{% if h.needs and h.lots %}<form method="post" action="/portfolio/{{h.id}}/seen" style="display:inline"><button class="small" title="Hide it from Needs you on the overview until the signal changes">Seen</button></form>{% endif %}
 {% if not h.lots %}<form method="post" action="/portfolio/{{h.id}}/remove" style="display:inline" onsubmit="return confirm('Remove {{h.id}} from the portfolio?')"><button class="small danger">Remove</button></form>{% endif %}</td>
