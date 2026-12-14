@@ -10,8 +10,8 @@
 {% if h.qty %}<div class="kpis" style="margin-top:12px">
 <div class="kpi"><strong>{{ '{:,.0f}'.format(h.qty) }}</strong><span>shares at ₹{{ '{:,.2f}'.format(h.avg_cost) }}</span></div>
 <div class="kpi"><strong>₹{{ '{:,.0f}'.format(h.value or 0) }}</strong><span>value{% if h.price %} at ₹{{ '{:,.2f}'.format(h.price) }}{% endif %}</span></div>
-<div class="kpi"><strong class="{{ 'tick' if (h.pnl or 0) >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(h.pnl) if h.pnl is not none else '–' }}{% if h.pnl_pct is not none %} ({{ '%+.1f'|format(h.pnl_pct) }}%){% endif %}</strong><span>profit / loss{% if h.xirr %} · {{ '%+.1f'|format(h.xirr) }}% a year{% endif %}</span></div>
-<div class="kpi"><strong>{{ '%.1f%%'|format(h.weight) if h.weight is not none else '–' }}</strong><span>of the portfolio{% if ev.max_pct %} (tier max {{ev.max_pct}}%){% endif %}</span></div>
+<div class="kpi"><strong class="{{ 'tick' if (h.pnl or 0) >= 0 else 'cross' }}">{{ '{:+,.0f}'.format(h.pnl) if h.pnl is number else '–' }}{% if h.pnl_pct is number %} ({{ '%+.1f'|format(h.pnl_pct) }}%){% endif %}</strong><span>profit / loss{% if h.xirr %} · {{ '%+.1f'|format(h.xirr) }}% a year{% endif %}</span></div>
+<div class="kpi"><strong>{{ '%.1f%%'|format(h.weight) if h.weight is number else '–' }}</strong><span>of the portfolio{% if ev.max_pct %} (tier max {{ev.max_pct}}%){% endif %}</span></div>
 {% if h.drawdown_pct %}<div class="kpi"><strong class="cross">{{ '%.1f'|format(h.drawdown_pct) }}%</strong><span>from its peak ₹{{ '{:,.2f}'.format(h.peak_price) }}</span></div>{% endif %}
 </div>{% else %}<p class="banner">No purchase recorded yet: add what you bought below.</p>{% endif %}
 
@@ -22,9 +22,9 @@
 
 <h3>Why you bought it, and what's true now</h3>
 <table class="thenvsnow"><tr><th></th><th>When bought{% if th.bought %} ({{th.bought}}){% endif %}</th><th>Now</th></tr>
-<tr><td>Score</td><td>{{ '%g'|format(th.score) if th.score is not none else '–' }} · tier {{ th.tier or '–' }}</td><td>{{ '%g'|format(ev.score) if ev.score is not none else '–' }} · tier {{ ev.tier or '–' }}{% if ev.score_delta %} <span class="{{ 'tick' if ev.score_delta > 0 else 'cross' }}">({{ '%+g'|format(ev.score_delta) }})</span>{% endif %}</td></tr>
+<tr><td>Score</td><td>{{ '%g'|format(th.score) if th.score is number else '–' }} · tier {{ th.tier or '–' }}</td><td>{{ '%g'|format(ev.score) if ev.score is number else '–' }} · tier {{ ev.tier or '–' }}{% if ev.score_delta %} <span class="{{ 'tick' if ev.score_delta > 0 else 'cross' }}">({{ '%+g'|format(ev.score_delta) }})</span>{% endif %}</td></tr>
 <tr><td>Stage</td><td>{{ v3_stages.get(th.stage, th.stage) if th.stage else '–' }}</td><td>{{ v3_stages.get(ev.stage, ev.stage) if ev.stage else '–' }}</td></tr>
-<tr><td>Base case vs price</td><td>{% if th.values and th.values.base and th.buy_price %}{{ '%.1fx'|format(th.values.base / th.buy_price) }} (₹{{ '{:,.0f}'.format(th.values.base) }} vs ₹{{ '{:,.2f}'.format(th.buy_price) }}){% else %}{{ th.base_multiple ~ 'x' if th.base_multiple is not none else '–' }}{% endif %}</td><td>{{ '%.2fx'|format(ev.upside) if ev.upside is not none else '–' }}</td></tr>
+<tr><td>Base case vs price</td><td>{% if th.values and th.values.base and th.buy_price %}{{ '%.1fx'|format(th.values.base / th.buy_price) }} (₹{{ '{:,.0f}'.format(th.values.base) }} vs ₹{{ '{:,.2f}'.format(th.buy_price) }}){% else %}{{ th.base_multiple ~ 'x' if th.base_multiple is number else '–' }}{% endif %}</td><td>{{ '%.2fx'|format(ev.upside) if ev.upside is number else '–' }}</td></tr>
 <tr><td>Red flags</td><td>{{ (th.hard_flags or [])|length }} hard open</td><td>{{ ev.new_hard or 0 }} new hard, {{ ev.new_soft or 0 }} soft since buying</td></tr>
 <tr><td>Evidence</td><td>{{ th.evidence or '–' }} · {{ th.facts or 0 }} facts · {{ th.docs or 0 }} documents</td><td>{{ score.evidence_confidence or '–' }} · {{ score.facts_count or 0 }} facts · {{ score.docs_count or 0 }} documents{% if ev.good_news %} · {{ev.good_news}} positive filing{{ 's' if ev.good_news != 1 }}{% endif %}</td></tr></table>
 {% if th.thesis or th.case %}<p style="margin:10px 0 4px"><strong>The thesis:</strong> {{ th.thesis or '' }} {{ th.case or '' }}</p>{% endif %}

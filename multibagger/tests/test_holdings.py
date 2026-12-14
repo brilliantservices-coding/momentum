@@ -164,3 +164,17 @@ def test_approve_with_quantity_records_the_trade(portal):
     client(ADMIN).post("/approvals/p1", data={"decision": "approved", "qty": "5", "price": "98", "when": "2026-12-10"})
     h = store.get("holdings", "ALPHA")
     assert h["qty"] == 5 and h["lots"][0]["date"] == "2026-12-10" and h["signal"]
+
+
+def test_pages_render_holdings_from_before_the_tracker(portal):
+    pa, client, _ = portal
+    store = pa.get_store()
+    store.set("holdings", "OLD", {"symbol": "OLD", "tier": "B", "size_pct": 2.5, "since": "2026-11-20T10:00:00+00:00"})
+    store.set("fundamentals", "OLD", {"name": "Old Ltd", "price": 10})
+    a = client(ADMIN)
+    assert a.get("/portfolio").status_code == 200  # no thesis, no lots, no signal yet
+    assert a.get("/stock/OLD").status_code == 200
+    from mb import holdings
+    holdings.refresh(store)
+    page = a.get("/portfolio")
+    assert page.status_code == 200 and "Record what you bought" in page.text
