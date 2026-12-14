@@ -72,3 +72,11 @@ agents:
     cadence: daily
     phase: 2
     default_enabled: false
+  - id: hindsight
+    name: Hindsight test
+    description: Rebuilds a sample of stocks' numbers 1-3 years back from Yahoo and checks whether the screen would have caught the later 3x winners, and how many duds it would have picked. No AI. Run it by hand from the Hindsight page.
+    schedule: "0 3 1 1 *"          # effectively manual (1 Jan 03:00); run it from the Hindsight page
+    cadence: on demand
+    phase: 1
+    default_enabled: false
+    timeout: 10800

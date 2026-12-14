@@ -373,6 +373,24 @@ when the signal changes. The pipeline runs it after the analyst and red team whe
 Holdings are always in the analyst's deep band ("you hold it"), even if they no longer pass the screen. A signal
 change shows under Needs you on the overview until you press "Seen".
 
+### Hindsight test (Operate → Hindsight test)
+
+`mb/hindsight.py` and the `mb-hindsight` job check whether the screen would have caught the later winners. The
+job is manual (its schedule ships paused); start it with "Run hindsight test" on `/hindsight`.
+- **Sample.** The known winners (`KNOWN_WINNERS` plus the missed-winners list) and a fixed random sample of the
+  universe (default 400, seed 14).
+- **Rebuild.** Each stock's numbers are rebuilt 12, 24 and 36 months back. Only annual results whose fiscal year
+  ended 75+ days before that date are used, with the price, market cap, P/E and traded value that day.
+- **Unknown data.** Promoter, pledge and surveillance have no history on Yahoo, so they are unknown. Quarterly
+  numbers are not rebuilt.
+- **Cost.** About 5 Yahoo requests per stock, paced. Rebuilt numbers are kept in `hindsight_data/` for 14 days.
+- **Evaluation.** `pass1` runs with industry percentiles over the sample, once with today's rules and once with
+  `strict=True` (the rules before 14 Dec). The outcome is the price multiple to the latest close; 3x+ counts
+  as a winner.
+- **Results** go to `control/hindsight`: picks, hits, hit rate, recall, the median pick against the median stock,
+  each known winner's verdict and blocking reasons, and per check the share of winners vs others it failed.
+  "Re-check with today's rules" recomputes from the stored numbers without calling Yahoo.
+
 ## Running things by hand
 
 ```bash

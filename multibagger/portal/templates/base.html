@@ -2,7 +2,7 @@
 <title>{% block title %}Multibagger{% endblock %}</title><link rel="stylesheet" href="/static/style.css?v={{asset_v}}"></head>
 <body><header><div class="wrap top"><a class="brand" href="/">Multibagger<small>India</small></a>
 <nav>{% set main = ([("/","Overview")] if can_act else []) + [("/ideas" if can_act else "/","Ideas"),("/screens","Screens"),("/changes","What changed")] + ([("/portfolio","Portfolio"),("/approvals","Approvals")] if can_act else []) %}
-{% set more = ([("/alerts","Red flags"),("/filings","Filings"),("/research","Research list"),("/compare","v2 vs v3 scores"),("/data","Data"),("/costs","Costs"),("/settings","Settings"),("/viewers","Viewers")] if can_act else [("/alerts","Red flags"),("/filings","Filings"),("/overview","Pipeline status")]) %}
+{% set more = ([("/alerts","Red flags"),("/filings","Filings"),("/research","Research list"),("/compare","v2 vs v3 scores"),("/hindsight","Hindsight test"),("/data","Data"),("/costs","Costs"),("/settings","Settings"),("/viewers","Viewers")] if can_act else [("/alerts","Red flags"),("/filings","Filings"),("/overview","Pipeline status")]) %}
 {% macro on(href) %}{{ 'on' if (href=='/' and nav in ('/', '/overview')) or (href=='/' and not can_act and nav=='/ideas') or (href!='/' and nav.startswith(href)) }}{% endmacro %}
 {% for href,label in main %}<a href="{{href}}" class="{{ on(href) }}">{{label}}</a>{% endfor %}
 <details class="more{{ ' on' if more|selectattr(0,'equalto',nav)|list }}"><summary>{{ 'Operate' if can_act else 'More' }}</summary><div class="menu">{% for href,label in more %}<a href="{{href}}" class="{{ on(href) }}">{{label}}</a>{% endfor %}
