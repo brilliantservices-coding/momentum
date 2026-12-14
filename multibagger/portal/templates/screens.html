@@ -22,7 +22,7 @@
 {% set cols=[("growth","Growth"),("roce","ROCE"),("cash_conversion","Cash conversion"),("balance_sheet","Debt"),("promoter","Promoter"),("valuation","Valuation (PEG)"),("working_capital","Working capital")] %}
 {% if rows %}<div class="tablewrap"><table><tr><th>Company</th><th class="num">Mcap ₹cr</th><th>Rules met{{ info('', 'Growth, ROCE, cash conversion, debt, promoter, valuation and working capital, in that order. Hover a mark for the rule.') }}</th><th>Got to</th><th>Why it stopped, or the verdict</th><th>Flags</th></tr>
 {% for r in rows %}<tr><td class="nowrap">{{ stock_name(r.id, r.name, r.industry) }}</td>
-<td class="num">{{ "{:,.0f}".format(r.mcap) if r.mcap is not none else '–' }}</td>
+<td class="num">{{ "{:,.0f}".format(r.mcap) if r.mcap is number else '–' }}</td>
 <td class="nowrap"><span class="rules">{% for k,l in cols %}{% set v=(r.rules or {}).get(k) %}<span title="{{l}}: {{ 'no data' if v is none else 'met' if v else 'not met' }}">{{ mark(v) }}</span>{% endfor %}</span> <span class="small">{{r.met}}/{{r.known}}</span></td>
 <td>{% if r.tier and r.tier in ('A','B','C') %}<span class="pill on">idea · tier {{r.tier}}</span>{% elif r.tier %}<span class="pill">tier {{r.tier}}</span>{% else %}<span class="pill {{'off' if r.reached < 5 else ''}}">{{ stage_short(r.reached) }}</span>{% endif %}{% if r.lane %}<br><span class="small">{{r.lane}} lane</span>{% endif %}</td>
 <td class="small">{% if r.score is not none %}Score {{r.score}}{% if r.tier %} (tier {{r.tier}}){% endif %}. {% endif %}{{ r.why|capitalize }}{% if r.band %} <span class="unk" title="Analyst band">· {{ {'deep':'full-analysis band','light':'quick-triage band','tail':'screen only'}.get(r.band, r.band) }}</span>{% endif %}</td>
@@ -38,4 +38,13 @@
 <td style="min-width:140px"><div class="split"><i class="g" style="width:{{100*f.pass/tot}}%"></i><i class="r" style="width:{{100*f.fail/tot}}%"></i></div></td></tr>{% endfor %}</table></div>
 <p class="small">"No data" means neither Yahoo nor the Trendlyne export has that number for the company.</p>
 {% else %}<div class="card empty">Factor results appear after the first screen.</div>{% endif %}</details>{% endif %}
+<h2 id="missed" style="margin-top:22px">Missed-winners check</h2>
+<p class="small">Companies that became multibaggers, and where each stands in our screen today. It shows whether the rules would catch names like these. All are large now, so this checks today's numbers, not what they looked like early.</p>
+{% if msg %}<div class="banner">{{msg}}</div>{% endif %}
+<div class="card" style="overflow-x:auto"><table><tr><th>Company</th><th>Where it stands</th><th>Why</th><th>Change signals</th><th>Warnings</th>{% if not viewer %}<th></th>{% endif %}</tr>
+{% for r in missed %}<tr><td>{{ stock_name(r.id, r.name, ('₹{:,.0f} cr'.format(r.mcap) if r.mcap else None)) }}</td>
+<td><span class="pill {{ 'on' if r.status.startswith('idea') else 'off' if r.status.startswith('stopped') else 'soft' }}">{{r.status}}</span>{% if r.lane %}<div class="small">{{r.lane}} lane</div>{% endif %}</td>
+<td class="small">{{ r.why|join('; ') }}</td><td class="small">{{ r.signals|join(', ') or '–' }}</td><td class="small">{{ r.warnings|join('; ') or '–' }}</td>
+{% if not viewer %}<td><form method="post" action="/screens/missed"><input type="hidden" name="remove" value="{{r.id}}"><button class="small">Remove</button></form></td>{% endif %}</tr>{% endfor %}</table>
+{% if not viewer %}<form method="post" action="/screens/missed" class="row" style="margin-top:8px"><input type="text" name="add" placeholder="Add NSE symbols, e.g. KAYNES, APARINDS" style="flex:1;min-width:220px"><button>Add</button></form>{% endif %}</div>
 {% endblock %}

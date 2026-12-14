@@ -76,7 +76,8 @@ def strength(c: dict) -> tuple:
 def qualified(c: dict, need: int) -> bool:
     """Health-qualified for LLM work: on the watchlist (passed, no open hard flag) and either a Compounder
     meeting the Settings "minimum Pass 1 rules met" (default 5 of 7) or an Inflection-lane stock, which has
-    passed its own health checks (no leverage or promoter failure, positive margin, pledge 20% or less)."""
+    passed its own health checks (leverage only for growth capex, positive margin unless turning fast, pledge
+    20% or less; promoter holding and selling are warnings, not failures)."""
     if not c.get("passed"):
         return False
     lanes = c.get("lanes")
@@ -110,8 +111,9 @@ def analyst_bands(store, cands: list[dict] | None = None, scores: dict | None = 
     deep  - the full memo: the top `analyst_deep_count` by research priority, plus current tier A/B/C names,
             stocks with company documents read, stocks with a positive filing trigger, stocks whose quick
             triage scored 62+ and stocks requested on their page;
-    light - a short triage on the numbers alone: the next `analyst_light_count`;
-    tail  - everything else: no LLM call, ranked by the screen only.
+    light - a short triage on the numbers alone: stocks with a recent triage, plus up to `analyst_light_count`
+            more per run on rotation (never analysed first);
+    tail  - waiting their turn for a triage: no LLM call yet, ranked by the screen only.
     Returns {symbol: {"band", "why", "rank"}} for every qualified (or requested) stock."""
     from .. import llm
     cfg = llm.get_settings(store)
@@ -142,13 +144,35 @@ def analyst_bands(store, cands: list[dict] | None = None, scores: dict | None = 
             why = f"quick triage scored {s.get('triage_score')}"
         if why:
             out[sym] = {"band": "deep", "why": why, "rank": rank}
+    # Quick triage on rotation (14 Dec 2026): a stock with a triage under TRIAGE_REDO_DAYS old keeps it; up to
+    # `analyst_light_count` others per run get one, never-triaged first, then by research priority, so every
+    # stock that passes the screen is read within a few runs instead of the same top names each time.
     light_left = light_n
-    for rank, c in enumerate(cands, 1):
-        if c["id"] in out:
+    order = sorted(enumerate(cands, 1), key=lambda rc: (bool(scores.get(rc[1]["id"])), rc[0]))
+    for rank, c in order:
+        sym = c["id"]
+        if sym in out:
             continue
-        if light_left > 0:
-            out[c["id"]] = {"band": "light", "why": f"next {light_n} by research priority", "rank": rank}
+        s = scores.get(sym) or {}
+        if s.get("depth") == "triage" and _age(s.get("analysed")) < TRIAGE_REDO_DAYS:
+            out[sym] = {"band": "light", "why": "quick triage on file", "rank": rank}
+        elif s and s.get("depth") != "triage":  # an earlier full memo stands; no triage needed
+            out[sym] = {"band": "light", "why": "earlier full analysis on file", "rank": rank}
+        elif light_left > 0:
+            out[sym] = {"band": "light", "why": "next for a quick triage" + ("" if s else " (never analysed)"),
+                        "rank": rank}
             light_left -= 1
         else:
-            out[c["id"]] = {"band": "tail", "why": "below the deep and triage counts", "rank": rank}
+            out[sym] = {"band": "tail", "why": "waiting its turn for a quick triage", "rank": rank}
     return out
+
+
+TRIAGE_REDO_DAYS = 30
+
+
+def _age(iso) -> float:
+    from datetime import datetime, timezone
+    try:
+        return (datetime.now(timezone.utc) - datetime.fromisoformat(str(iso))).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 1e9

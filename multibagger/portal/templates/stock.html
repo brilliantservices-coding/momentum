@@ -109,6 +109,7 @@
 <ul class="small">{% for k,v in (cand.rules or {}).items() %}<li>{% if v is none %}<span class="unk">?</span>{% elif v %}<span class="tick">✓</span>{% else %}<span class="cross">✗</span>{% endif %} {{rule_labels.get(k,k)}}</li>{% endfor %}</ul></div>
 <div><h3>Inflection lane {% if cand.lanes %}<span class="pill {{'on' if cand.lanes.inflection else 'off'}}">{{'pass' if cand.lanes.inflection else 'no'}}</span>{% endif %}</h3>
 {% if cand.trigger_events %}<ul class="small">{% for t in cand.trigger_events %}<li>{{t}}</li>{% endfor %}</ul>{% else %}<p class="small">No change signals yet.</p>{% endif %}
+{% if cand.warnings %}<p class="small"><span class="pill soft">watch</span> {{ cand.warnings|join('; ') }}</p>{% endif %}
 {% if cand.quant_bis is not none %}<p class="small">Inflection score from the numbers alone: {{cand.quant_bis}}/100{{ info('quant_bis') }}</p>{% endif %}</div>
 </div>
 {% if triggers %}<p class="small">Positive filing triggers: {% for t in triggers %}<span class="pill on" title="{{t.subject}}">{{t.label}}</span> {% endfor %}</p>{% endif %}
