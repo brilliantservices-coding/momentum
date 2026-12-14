@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% block title %}Hindsight test · Multibagger{% endblock %}{% block body %}
+<h1>Hindsight test</h1>
+<p class="sub">Would the screen have caught today's multibaggers early? Each stock's numbers are rebuilt as they stood 1, 2 and 3 years ago, using only results already published then and the price that day. The screen then runs on those numbers twice: with today's rules, and with the rules before 14 Dec. What happened next is the price since then. {{winner|int}}x or more counts as a multibagger. No AI is used.</p>
+{% if msg %}<div class="banner">{{msg}}</div>{% endif %}
+
+<div class="card"><form method="post" action="/hindsight/run" class="row" style="align-items:center">
+<label class="small">Random sample of <input type="number" name="sample" min="0" max="3000" value="{{sample}}" style="width:6em"> stocks plus the known winners</label>
+<button class="primary" {{ 'disabled' if running }}>{{ 'Running…' if running else 'Run hindsight test' }}</button></form>
+<form method="post" action="/hindsight/recheck" style="margin-top:8px"><button class="small" {{ 'disabled' if not res }}>Re-check with today's rules</button> <span class="small muted">instant: reuses the rebuilt numbers, for after a rule change</span></form>
+<p class="small muted" style="margin-bottom:0">{% if agent.last_finished %}Last run {{agent.last_finished|ist}} ({{agent.last_status}}).{% endif %}{% if res.evaluated %} Results from {{res.evaluated|ist}}, {{res.stocks_rebuilt}} stocks rebuilt.{% endif %}
+A full run takes about 6 seconds per stock (Yahoo is paced). Stocks rebuilt in the last two weeks are reused.</p></div>
+
+{% if cur %}
+<div class="row" style="margin:16px 0 8px">{% for o in offsets %}<a class="chip{{ ' on' if o == at }}" href="/hindsight?at={{o}}">{{ (o|int // 12) }} year{{ 's' if o|int > 12 }} ago</a>{% endfor %}</div>
+<p class="small">{{cur.stocks}} stocks had numbers from then. {{cur.winners}} went {{winner|int}}x or more since. Across all of them the median stock is now {{cur.median_all}}x. On average {{cur.coverage}} year{{ 's' if cur.coverage != 1 }} of annual results were available{% if cur.coverage < 2 %}: too few for growth and change signals, so read this period with care{% endif %}.</p>
+
+<div class="card" style="overflow-x:auto"><table><tr><th>Rules</th><th class="num">Picks</th><th class="num">Became {{winner|int}}x+</th><th class="num">Hit rate</th><th class="num">Winners caught (recall)</th><th class="num">Median pick now</th></tr>
+{% for name, label in [("current","Today's rules (from 14 Dec)"),("before_14_dec","Rules before 14 Dec")] %}{% set s = cur.sets[name] %}
+<tr><td>{{label}}</td><td class="num">{{s.picks}}</td><td class="num">{{s.hits}}</td><td class="num">{{ '%.0f%%'|format(s.hit_rate) if s.hit_rate is number else '–' }}</td>
+<td class="num">{{ '%.0f%%'|format(s.recall) if s.recall is number else '–' }}</td><td class="num">{{ '%.2fx'|format(s.median_pick) if s.median_pick is number else '–' }}</td></tr>{% endfor %}
+<tr><td class="muted">Everything (no screen)</td><td class="num muted">{{cur.stocks}}</td><td class="num muted">{{cur.winners}}</td><td class="num muted">{{ '%.0f%%'|format(100 * cur.winners / cur.stocks) if cur.stocks }}</td><td class="num muted">100%</td><td class="num muted">{{ '%.2fx'|format(cur.median_all) if cur.median_all is number else '–' }}</td></tr></table>
+<p class="small muted">Hit rate: the share of picks that became {{winner|int}}x+. Recall: the share of all {{winner|int}}x+ stocks the screen picked. A good screen beats the "everything" row on hit rate and median.</p></div>
+
+<h2>Known winners</h2>
+<div class="card" style="overflow-x:auto"><table><tr><th>Company</th><th>Then</th><th class="num">Since</th><th>Today's rules</th><th>Rules before 14 Dec</th></tr>
+{% for k in cur.known %}<tr><td>{{ stock_name(k.id, k.name) }}</td><td class="small nowrap">{{k.as_of}}{% if k.mcap_then is number %}<br>₹{{ '{:,.0f}'.format(k.mcap_then) }} cr{% endif %}</td>
+<td class="num {{ 'tick' if k.multiple >= winner else '' }}">{{ '%.1fx'|format(k.multiple) }}</td>
+{% for name in ("current","before_14_dec") %}{% set v = k[name] %}<td class="small">{% if v %}{% if v.passed %}<span class="pill on">caught</span> {{v.lane or ''}} lane{% else %}<span class="pill off">missed</span> {{ v.why|join('; ') }}{% endif %}{% if v.warnings %}<div class="muted">{{ v.warnings|join('; ') }}</div>{% endif %}{% endif %}</td>{% endfor %}</tr>{% endfor %}</table>
+{% if res.known_missing %}<p class="small muted">No numbers from then for: {{ res.known_missing|join(', ') }} (listed too recently, or Yahoo has no statements).</p>{% endif %}</div>
+
+<h2>Which checks block winners</h2>
+<p class="small">For each check, the share of later {{winner|int}}x stocks it failed against the share of the others it failed (today's rules). A check that fails winners far more often than duds is costing us multibaggers, so it's a candidate to loosen. One that fails duds far more often is earning its keep.</p>
+<div class="card" style="overflow-x:auto"><table><tr><th>Check</th><th class="num">Failed by winners</th><th class="num">Failed by the rest</th><th>Reading</th></tr>
+{% for b in cur.sets.current.rule_blocks %}<tr><td>{{ labels.get(b.check, b.check) }}</td><td class="num">{{b.winners_pct}}% ({{b.winners}})</td><td class="num">{{b.others_pct}}% ({{b.others}})</td>
+<td class="small">{% if b.winners_pct > b.others_pct + 5 %}<span class="cross">blocks winners more than duds: loosen?</span>{% elif b.others_pct > b.winners_pct + 5 %}<span class="tick">filters duds</span>{% else %}<span class="muted">no clear edge</span>{% endif %}</td></tr>{% endfor %}</table></div>
+
+<details style="margin-top:12px"><summary>Caveats</summary><div class="card small">
+<p>Yahoo keeps about four years of annual results. The further back, the fewer rules have data. Three years back leaves one year, so there are no growth or change signals then.</p>
+<p>Promoter holding, pledges and surveillance have no history on Yahoo, so those rules count as unknown, neither passed nor failed. Quarterly numbers and filing triggers aren't rebuilt.</p>
+<p>The sample is today's universe. Companies that delisted or shrank below ₹500 cr since are missing, which flatters every hit rate a little.</p></div></details>
+{% else %}<div class="card empty" style="margin-top:16px">No results yet. Run the hindsight test above. It needs Yahoo, so it runs as a job in the cloud.</div>{% endif %}
+{% endblock %}

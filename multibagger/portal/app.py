@@ -1075,6 +1075,61 @@ def screens_missed(request: Request, add: str = Form(""), remove: str = Form("")
     return back("/screens#missed", "Missed-winners list updated")
 
 
+CHECK_LABELS = {"rule:growth": "Growth rule", "rule:roce": "ROCE rule", "rule:cash_conversion": "Cash conversion rule",
+                "rule:balance_sheet": "Debt rule", "rule:promoter": "Promoter rule", "rule:valuation": "Valuation (PEG) rule",
+                "rule:working_capital": "Working capital rule", "gate:mcap_range": "Gate: market cap ₹500 cr+",
+                "gate:liquidity": "Gate: liquidity", "gate:pledge_20_or_less": "Gate: pledge over 20%",
+                "gate:interest_coverage": "Gate: interest cover under 2", "gate:cfo_positive_recently":
+                "Gate: operating cash flow negative 3 years", "gate:piotroski": "Gate: Piotroski 2 or less",
+                "gate:no_surveillance": "Gate: exchange surveillance", "health:balance_sheet": "Early-change health: debt",
+                "health:promoter": "Early-change health: promoter", "health:operating_margin_positive":
+                "Early-change health: operating margin", "health:pledge_20_or_less": "Early-change health: pledge"}
+
+
+@app.get("/hindsight", response_class=HTMLResponse)
+def hindsight_page(request: Request, msg: str = "", at: str = "24"):
+    """Would the screen have caught today's multibaggers 1-3 years ago? Current rules vs the rules before 14 Dec."""
+    from mb import hindsight
+    _owner_only(request)
+    store = get_store()
+    res = store.get("control", "hindsight") or {}
+    offsets = res.get("offsets") or {}
+    if at not in offsets and offsets:
+        at = sorted(offsets)[len(offsets) // 2]
+    cfg = store.get("control", "hindsight_settings") or {}
+    return render(request, "hindsight.html", nav="/hindsight", res=res, cur=offsets.get(at), at=at,
+                  offsets=sorted(offsets, key=int), labels=CHECK_LABELS, winner=hindsight.WINNER_MULTIPLE,
+                  sample=int(cfg.get("sample") or hindsight.DEFAULT_SAMPLE), agent=store.get("agents", "hindsight") or {},
+                  running=bool(control.active_runs("hindsight")), msg=msg or request.query_params.get("msg", ""))
+
+
+@app.post("/hindsight/run")
+def hindsight_run(request: Request, sample: int = Form(0)):
+    from mb import hindsight
+    _owner_only(request)
+    store = get_store()
+    if sample:
+        store.set("control", "hindsight_settings", {"sample": max(0, min(sample, 3000))}, merge=True)
+    try:
+        control.run_now("hindsight")
+    except control.AlreadyRunning:
+        return back("/hindsight", "The hindsight test is already running")
+    n = len(hindsight.sample(store, sample or int((store.get("control", "hindsight_settings") or {}).get("sample")
+                                                  or hindsight.DEFAULT_SAMPLE)))
+    return back("/hindsight", f"Started: rebuilding {n} stocks from Yahoo (about {max(1, n * 6 // 60)} minutes; "
+                              "stocks done in the last two weeks are reused)")
+
+
+@app.post("/hindsight/recheck")
+def hindsight_recheck(request: Request):
+    """Re-runs both rule sets on the numbers already rebuilt: instant, no Yahoo calls."""
+    from mb import hindsight, llm
+    from mb.rules import liquidity_bands
+    _owner_only(request)
+    out = hindsight.report(get_store(), liquidity_bands(llm.get_settings(get_store())))
+    return back("/hindsight", f"Re-checked {out['stocks_rebuilt']} rebuilt stocks with today's rules")
+
+
 @app.get("/funnel", response_class=HTMLResponse)
 def funnel(request: Request, stage: int = 0, q: str = ""):
     return screens(request, stage=stage, q=q)
