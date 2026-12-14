@@ -1023,11 +1023,56 @@ def screens(request: Request, stage: int = 0, q: str = "", lane: str = "", tier:
     for a in store.list("alerts", where=[("status", "==", "open")]):
         alerts.setdefault(a.get("symbol"), []).append(a)
     from urllib.parse import urlencode
+    missed = _missed_winners(store)
     params = {k: v for k, v in {"stage": stage or "", "q": q, "lane": lane, "tier": tier, "watch": watch or ""}.items() if v}
     return render(request, "screens.html", nav="/screens", stages=stages, factors=factors, rows=shown, total=total,
                   stage=stage, q=q, lane=lane, tier=tier, watch=watch, page=page, pages=pages, qs=urlencode(params),
-                  rule_labels=RULE_LABELS, alerts=alerts, viewer=viewer, fresh=_freshness(),
+                  rule_labels=RULE_LABELS, alerts=alerts, viewer=viewer, fresh=_freshness(), missed=missed,
+                  msg=request.query_params.get("msg", ""),
                   screen=(store.list("screens", order_by="date", limit=1) or [None])[0])
+
+
+MISSED_DEFAULT = ["LALPATHLAB", "CUPID", "ATHERENERG", "LAURUSLABS", "SAILIFE", "CRAFTSMAN"]
+
+
+def _missed_winners(store) -> list[dict]:
+    """Known multibaggers the owner wants the screen to catch, and where each stands now: a check on the rules
+    (Shreyas, 14 Dec 2026). Uses the stored screen, bands and scores; no model calls."""
+    from mb.rules import pass1_reasons
+    syms = (store.get("control", "missed_winners") or {}).get("symbols") or MISSED_DEFAULT
+    bands = (store.get("control", "analyst_bands") or {}).get("bands") or {}
+    out = []
+    for sym in syms:
+        c = store.get("candidates", sym) or {}
+        sc = store.get("scores", sym) or {}
+        f = store.get("fundamentals", sym) or {}
+        if not c:
+            status, why = "not screened", ["no fundamentals loaded for it" if not f else "not in the latest screen"]
+        elif not c.get("passed"):
+            status, why = "stopped at the screen", pass1_reasons(c) or [c.get("screen_status") or "did not pass"]
+        elif sc.get("tier") in ("A", "B", "C") and sc.get("depth") != "triage":
+            status, why = f"idea · tier {sc['tier']}", [f"score {sc.get('score')}"]
+        elif sc:
+            status = "triaged" if sc.get("depth") == "triage" else f"analysed · {sc.get('tier')}"
+            why = [f"score {sc.get('triage_score') if sc.get('depth') == 'triage' else sc.get('score')}"]
+        else:
+            status, why = "passed, not analysed yet", [f"analyst band: {bands.get(sym) or 'not set'}"]
+        out.append({"id": sym, "name": c.get("name") or f.get("name") or sc.get("name"), "status": status,
+                    "why": why, "lane": c.get("lane"), "warnings": c.get("warnings") or [],
+                    "signals": c.get("signal_groups") or [], "mcap": f.get("mcap")})
+    return out
+
+
+@app.post("/screens/missed")
+def screens_missed(request: Request, add: str = Form(""), remove: str = Form("")):
+    store = get_store()
+    syms = list((store.get("control", "missed_winners") or {}).get("symbols") or MISSED_DEFAULT)
+    for x in add.replace(",", " ").upper().split():
+        if x not in syms:
+            syms.append(x)
+    syms = [x for x in syms if x != remove.upper().strip()]
+    store.set("control", "missed_winners", {"symbols": syms, "updated": now_iso()})
+    return back("/screens#missed", "Missed-winners list updated")
 
 
 @app.get("/funnel", response_class=HTMLResponse)
@@ -1800,7 +1845,7 @@ def settings_save(request: Request, provider: str = Form(...), model: str = Form
                   openai_price_in: float = Form(2.5), openai_price_out: float = Form(15.0),
                   analyst_per_run: int = Form(50), extraction_per_run: int = Form(50),
                   redteam_per_run: int = Form(50), min_rules_met: int = Form(5),
-                  analyst_deep_count: int = Form(40), analyst_light_count: int = Form(80),
+                  analyst_deep_count: int = Form(40), analyst_light_count: int = Form(150),
                   analyst_redo_days: int = Form(14), triage_model: str = Form("claude-sonnet-5-5"),
                   extraction_model: str = Form("claude-haiku-5-5"), pipeline_auto: str = Form(""),
                   liq_small_cap_cr: float = Form(1000), liq_small_lakh: float = Form(25),

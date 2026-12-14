@@ -154,6 +154,24 @@ it on the Data page. Duplicates are skipped. The Data page shows the latest fili
   assets, industry/sector revenue growth). When `yahoo.metrics()` gains fields, bump `STMT_FIELDS` in
   `mb/agents/fundamentals.py`: every in-range stock then gets one full fetch on the next run.
 
+### Catching early multibaggers (14 Dec 2026)
+
+Shreyas chose these changes after Lal PathLabs, Cupid, Ather, Laurus, SAI Life and Craftsman were all missed.
+- **Inflection lane.** Only real health failures block it: a pledge over 20%, leverage, or a negative operating
+  margin. Promoter holding of 40% or less, a 5–20% pledge and promoter selling (often an offer for sale) are
+  `warnings` on the candidate, shown on the stock page.
+- **Debt for growth** (`rules.growth_capex`). Leverage is allowed when sales grow 15%+, capital work in
+  progress is rising or capex is 2x+ depreciation, and net debt stays under 4x EBITDA. A net-cash company
+  never fails on debt.
+- **Near breakeven** (`rules.near_breakeven`). A company qualifies when its operating margin is 5% or less but
+  up 8+ points, revenue grows 20%+, and cash covers two years of its recent burn. It skips the interest-cover,
+  operating-cash-flow and Piotroski early rejects. Net-cash companies also skip the interest-cover gate.
+- **Triage on rotation** (`_context.analyst_bands`). A stock keeps a triage under 30 days old. Up to
+  `analyst_light_count` (default 150) other survivors get one each run, never-analysed first, so the whole
+  watchlist is read within a few runs. The daily AI cap still bounds the spend.
+- **Missed-winners check** on /screens#missed. It shows where each named winner stands today. Owners add or
+  remove symbols, stored in `control/missed_winners`.
+
 ### Early rejects (screener gates)
 
 Before any AI stage, `mb/rules.py` `early_rejects()` adds five gates next to market cap and liquidity. A stock

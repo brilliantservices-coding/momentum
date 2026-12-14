@@ -27,7 +27,7 @@ DEFAULTS = {"provider": "subscription", "model": "claude-opus-5-5", "effort": "m
             "daily_cap_usd": settings.daily_llm_cap_usd, "vertex_region": "global",
             "openai_price_in": 2.5, "openai_price_out": 15.0, "analyst_per_run": 50,
             "extraction_per_run": 50, "redteam_per_run": 50, "min_rules_met": 5,
-            "analyst_deep_count": 40, "analyst_light_count": 80, "analyst_redo_days": 14,
+            "analyst_deep_count": 40, "analyst_light_count": 150, "analyst_redo_days": 14,
             "triage_model": "claude-sonnet-5-5", "extraction_model": "claude-haiku-5-5",
             "pipeline_auto": False, "liq_small_cap_cr": 1000, "liq_small_lakh": 25, "liq_mid_cap_cr": 5000,
             "liq_mid_lakh": 50, "liq_large_lakh": 100}

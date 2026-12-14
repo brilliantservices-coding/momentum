@@ -10,7 +10,7 @@ from ..scoring import score_memo
 from ..playbooks import VERSION as PLAYBOOK_VERSION
 from ..store import now_iso
 from ._context import (ARCHETYPES, GROUND_RULES, PROMOTE_AT, analyst_bands, company_record, compact, eligible,
-                       per_run, strength)
+                       TRIAGE_REDO_DAYS, per_run, strength)
 
 
 
@@ -121,7 +121,6 @@ TRIAGE_FIELDS = ("name", "sector", "industry", "mcap", "pe", "price", "sales_cag
                  "revenue_growth_1y", "revenue_acceleration", "qtr_acceleration", "revenue_growth_ttm",
                  "relative_growth_gap", "ebitda_margin", "margin_delta", "qtr_margin_delta", "incremental_roce",
                  "sales_to_capital_delta", "reinvestment_rate", "cwip_to_net_block", "reinvestment_growth")
-TRIAGE_REDO_DAYS = 30
 
 
 def _gov_brief(gov: dict) -> dict:

@@ -188,8 +188,25 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquid
     met = sum(known)
     need = max(4, math.ceil(0.7 * len(known)))  # "most of these, not necessarily all"
     margin = g("opm_qtr") if g("opm_qtr") is not None else g("ebitda_margin")
-    health = {"balance_sheet": rules["balance_sheet"] is not False, "promoter": rules["promoter"] is not False,
-              "operating_margin_positive": margin is None or margin > 0, "pledge_20_or_less": (pledge or 0) <= 20}
+    # Inflection lane (Shreyas, 14 Dec 2026): only real health failures block it. Promoter holding under 40%,
+    # a pledge of 5-20% or promoter selling (often an OFS) are warnings: professionally run and PE-backed
+    # companies are where many early multibaggers come from. Debt that funds growth capex and a loss-maker
+    # turning fast (near breakeven) are allowed, with a warning.
+    capex_debt, turning = growth_capex(m), near_breakeven(m)
+    health = {"balance_sheet": rules["balance_sheet"] is not False or capex_debt or net_cash(m),
+              "operating_margin_positive": margin is None or margin > 0 or turning,
+              "pledge_20_or_less": (pledge or 0) <= 20}
+    warnings = []
+    if prom is not None and prom <= 40:
+        warnings.append(f"promoter holding {prom:.0f}% (professionally run or PE-backed?)")
+    if pledge is not None and 5 <= pledge <= 20:
+        warnings.append(f"promoter pledge {pledge:.1f}%")
+    if pch is not None and pch < 0:
+        warnings.append(f"promoter stake down {abs(pch):.1f} pts (an offer for sale, or steady selling?)")
+    if rules["balance_sheet"] is False and capex_debt:
+        warnings.append("borrowing to fund growth capex")
+    if turning:
+        warnings.append("still near breakeven: margins turning fast, cash covers the burn")
     lanes = {"compounder": len(known) >= 4 and met >= need and gates_ok,
              "inflection": inf["inflection_candidate"] and gates_ok and all(health.values())}
     passed = lanes["compounder"] or lanes["inflection"]
@@ -200,7 +217,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquid
     missing = [k for k, v in rules.items() if v is None]
     return {"rules": rules, "gates": gates, "met": met, "known": len(known), "passed": passed,
             "lanes": lanes, "lane": "both" if all(lanes.values()) else next((k for k, v in lanes.items() if v), None),
-            "health": health, "relative_passes": relative,
+            "health": health, "warnings": warnings, "relative_passes": relative,
             "screen_status": "PASS" if passed else "REVIEW" if review else "FAIL", **pb, **inf,
             "quant_bis": qb["total"], "quant_bis_parts": qb["components"],
             "research_priority": round(priority, 1), "missing_critical_fields": missing,
@@ -222,6 +239,50 @@ def under_surveillance(v) -> bool | None:
     return txt not in NOT_UNDER_SURVEILLANCE
 
 
+def net_cash(m: dict) -> bool:
+    """More cash than debt: interest cover says nothing about such a company."""
+    debt, cash = _get(m, "debt"), _get(m, "cash")
+    return debt is not None and cash is not None and cash >= debt
+
+
+def near_breakeven(m: dict) -> bool:
+    """A loss-maker turning: operating margin at or below 5% but up 8+ points on a year ago, revenue growing
+    20%+, and cash covering at least two years of its recent operating cash burn (or more cash than debt
+    when the burn is unknown). Such a company skips the interest-cover, cash-flow and Piotroski early rejects
+    and counts as healthy on margin in the inflection lane (Shreyas, 14 Dec 2026: catch turnarounds early)."""
+    g = lambda k: _get(m, k)  # noqa: E731
+    margin = g("opm_qtr") if g("opm_qtr") is not None else g("ebitda_margin")
+    up = max((v for v in (g("qtr_margin_delta"), g("margin_delta")) if v is not None), default=None)
+    growth = max((v for v in (g("revenue_growth_1y"), g("sales_cagr_3y")) if v is not None), default=None)
+    if margin is None or margin > 5 or up is None or up < 8 or growth is None or growth < 20:
+        return False
+    cash, cfo3 = g("cash"), g("cfo_3y")
+    if cash is None:
+        return False
+    if cfo3 is not None:
+        burn = max(0.0, -cfo3 / 3)
+        return burn == 0 or cash >= 2 * burn
+    return net_cash(m)
+
+
+def growth_capex(m: dict) -> bool:
+    """Debt that funds visible growth: sales up 15%+ (3-year or latest year), capital work in progress rising
+    or capex at 2x+ depreciation, and leverage still bounded (net debt under 4x EBITDA, or debt/equity under 1.5)."""
+    g = lambda k: _get(m, k)  # noqa: E731
+    growth = max((v for v in (g("sales_cagr_3y"), g("revenue_growth_1y")) if v is not None), default=None)
+    if growth is None or growth < 15:
+        return False
+    cw, cw0, c2d, cwnb = g("cwip"), g("cwip_prev"), g("capex_to_depreciation"), g("cwip_to_net_block")
+    building = (cw is not None and cw0 is not None and cw > cw0) or (c2d is not None and c2d >= 2) \
+        or (cwnb is not None and cwnb >= 15)
+    if not building:
+        return False
+    debt, cash, ebitda, de = g("debt"), g("cash"), g("ebitda"), g("debt_to_equity")
+    if debt is not None and ebitda and ebitda > 0:
+        return (debt - (cash or 0)) / ebitda < 4
+    return de is not None and de < 1.5
+
+
 def early_rejects(m: dict) -> dict:
     """Early rejects, applied as gates before any LLM stage: {check: True (ok) | False (rejected) | None (no data)}.
     Unknown data never rejects. Lenders skip the interest-coverage and operating-cash-flow checks (interest is
@@ -231,11 +292,12 @@ def early_rejects(m: dict) -> dict:
     pledge, ic, pio = g("pledge"), g("interest_coverage"), g("piotroski")
     cfo_neg = m.get("cfo_negative_3y")
     surv = under_surveillance(m.get("surveillance"))
+    turning = near_breakeven(m)  # a loss-maker turning fast is judged on the turn, not on past losses
     return {
         "pledge_20_or_less": None if pledge is None else bool(pledge <= 20),
-        "interest_coverage": None if ic is None or fin else bool(ic >= 2),
-        "cfo_positive_recently": None if cfo_neg is None or fin else not bool(cfo_neg),
-        "piotroski": None if pio is None else bool(pio > 2),
+        "interest_coverage": None if ic is None or fin or turning or net_cash(m) else bool(ic >= 2),
+        "cfo_positive_recently": None if cfo_neg is None or fin or turning else not bool(cfo_neg),
+        "piotroski": None if pio is None or turning else bool(pio > 2),
         "no_surveillance": None if surv is None else not surv,
     }
 
