@@ -157,6 +157,10 @@ Orders you place by hand in Kite web or the app cannot carry a tag, so this book
   Place, Update, or Delete (a GTT for a stock Zerodha no longer holds). Each GTT is a single
   trigger at the book's stop that sells the held quantity, CNC, with a limit 1% under the trigger.
   Nothing is sent until you tick the confirmation box.
+- **Tick sizes:** NSE accepts a price only as a multiple of the stock's tick (0.01 to 5.00 by price
+  band). The relay reads each stock's tick from Kite's NSE instrument list once a day and aligns
+  every order limit, GTT trigger and GTT limit to it (stop prices round down). If the list can't be
+  read it uses a coarser tick that is a multiple of every tick the band could have.
 - **Funding buys:** when override buys cost more than the book's plain cash, the review page adds
   a LIQUIDBEES sell for the shortfall, so the book's cash does not go negative.
 

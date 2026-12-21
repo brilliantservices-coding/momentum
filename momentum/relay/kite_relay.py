@@ -19,9 +19,12 @@ Only /test-order, /order and /gtt can place orders (a GTT places its sell when t
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
+import io
 import json
+import math
 import os
 import re
 import time
@@ -95,6 +98,47 @@ def _kite(method: str, path: str, token: str | None = None, **kw) -> dict:
         raise HTTPException(r.status_code if r.status_code >= 400 else 502,
                             f"Kite: {body.get('error_type', '')} {body.get('message', '')}".strip())
     return body.get("data", body)
+
+
+# A price is valid in Kite only as a multiple of the stock's tick size, which NSE sets by price
+# band (0.01 for cheap stocks up to 5.00 for the dearest). The exact tick comes from Kite's
+# instrument list, fetched once a day. If that fails, a coarser tick is used that is a multiple of
+# every tick the band could have, so the price is still accepted.
+SAFE_TICK = [(250, 0.05), (1000, 0.10), (5000, 0.50), (20000, 1.00), (math.inf, 5.00)]
+_tick_cache: dict = {}
+
+
+def safe_tick(price: float) -> float:
+    return next(t for limit, t in SAFE_TICK if price < limit)
+
+
+def _instrument_ticks(token: str) -> dict[str, float]:
+    today = datetime.now(IST).date().isoformat()
+    if _tick_cache.get("date") == today:
+        return _tick_cache["ticks"]
+    ticks: dict[str, float] = {}
+    try:
+        r = requests.get(KITE + "/instruments/NSE", timeout=30,
+                         headers={"X-Kite-Version": "3", "Authorization": f"token {API_KEY}:{token}"})
+        for row in csv.DictReader(io.StringIO(r.text)):
+            if row.get("segment") == "NSE" and row.get("tick_size"):
+                ticks[row["tradingsymbol"]] = float(row["tick_size"])
+    except Exception:
+        ticks = {}
+    if ticks:
+        _tick_cache.update(date=today, ticks=ticks)
+    return ticks
+
+
+def tick_for(sym: str, price: float, token: str) -> float:
+    t = _instrument_ticks(token).get(sym)
+    return t if t and t > 0 else safe_tick(price)
+
+
+def to_tick(x: float, tick: float, mode: str = "down") -> float:
+    n = x / tick
+    n = math.floor(n + 1e-9) if mode == "down" else math.ceil(n - 1e-9) if mode == "up" else round(n)
+    return round(n * tick, 2)
 
 
 @app.get("/healthz")
@@ -216,12 +260,13 @@ async def order(request: Request):
     if qty * price > MAX_ORDER_INR:
         raise HTTPException(400, f"order value above the relay limit of {MAX_ORDER_INR:,.0f}")
     tok = _session()["access_token"]
+    price = to_tick(price, tick_for(sym, price, tok), "nearest")
     variety = "regular" if _market_open(datetime.now(IST)) else "amo"
     placed = _kite("POST", f"/orders/{variety}", tok, data={
         "exchange": "NSE", "tradingsymbol": sym, "transaction_type": side, "order_type": "LIMIT",
         "quantity": qty, "price": price, "product": "CNC", "validity": "DAY", "tag": TAG})
     time.sleep(1.5)
-    return {**_state(tok, placed["order_id"]), "variety": variety}
+    return {**_state(tok, placed["order_id"]), "variety": variety, "price": price}
 
 
 @app.post("/order-status")
@@ -265,22 +310,24 @@ async def gtt(request: Request):
         raise HTTPException(400, "qty, trigger, last_price and gtt_id must be numbers")
     if not SYMBOL.match(sym) or not 1 <= qty <= 100000 or trig <= 0 or last <= 0:
         raise HTTPException(400, "need symbol, qty, trigger and last_price")
-    if trig >= last:
-        raise HTTPException(400, f"the stop {trig} must be below the last price {last}")
     if qty * last > MAX_ORDER_INR:
         raise HTTPException(400, f"position value above the relay limit of {MAX_ORDER_INR:,.0f}")
-    price = round(round(trig * (1 - GTT_SLIP) * 20) / 20, 2)  # tick size 0.05
+    tok = _session()["access_token"]
+    tick = tick_for(sym, last, tok)
+    trig = to_tick(trig, tick, "down")
+    price = to_tick(trig * (1 - GTT_SLIP), tick, "down")
+    if trig >= last:
+        raise HTTPException(400, f"the stop {trig} must be below the last price {last}")
     data = {"type": "single",
             "condition": json.dumps({"exchange": "NSE", "tradingsymbol": sym, "trigger_values": [trig], "last_price": last}),
             "orders": json.dumps([{"exchange": "NSE", "tradingsymbol": sym, "transaction_type": "SELL", "quantity": qty,
                                    "order_type": "LIMIT", "product": "CNC", "price": price}])}
-    tok = _session()["access_token"]
     if gid:
         res = _kite("PUT", f"/gtt/triggers/{gid}", tok, data=data)
     else:
         res = _kite("POST", "/gtt/triggers", tok, data=data)
     return {"gtt_id": res.get("trigger_id") or gid, "symbol": sym, "qty": qty, "trigger": trig, "price": price,
-            "modified": bool(gid)}
+            "tick": tick, "modified": bool(gid)}
 
 
 @app.post("/gtt-delete")

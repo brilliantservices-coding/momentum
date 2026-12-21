@@ -70,8 +70,14 @@ def _status(r: dict, existing: dict | None, gtts, holdings_read: bool) -> None:
         r["action"], r["note"] = "OK", f"GTT {existing.get('gtt_id')} matches"
 
 
+# Coarser than NSE's tick for each price band, and a multiple of it, so a stop rounded down to
+# this is always a valid price in Kite (the relay then aligns it to the exact tick, a no-op).
+SAFE_TICK = [(250, 0.05), (1000, 0.10), (5000, 0.50), (20000, 1.00), (float("inf"), 5.00)]
+
+
 def _tick_down(x: float) -> float:
-    return int(round(float(x) * 20, 6)) / 20
+    t = next(t for limit, t in SAFE_TICK if float(x) < limit)
+    return round(int(round(float(x) / t, 6)) * t, 2)
 
 
 def build_from_kite(holdings: list[dict], gtts: list[dict] | None, screen: dict | None, week: dict | None,
@@ -124,7 +130,8 @@ def build_from_kite(holdings: list[dict], gtts: list[dict] | None, screen: dict 
             elif last:
                 cands.append((float(last) * (1 - max_stop), f"{100 * max_stop:g}% below the last price"))
         stop, basis = max(cands) if cands else (0.0, "")
-        r = {"symbol": sym, "kite_qty": qty, "book_qty": qty, "qty": qty, "stop": round(_tick_down(stop), 2),
+        r = {"symbol": sym, "kite_qty": qty, "book_qty": qty, "qty": qty,
+             "stop": round(stop, 2) if basis.startswith("current GTT") else _tick_down(stop),
              "last": last, "avg": avg, "basis": basis, "gtt": existing, "gtt_id": (existing or {}).get("gtt_id")}
         _status(r, existing, gtts, True)
         rows.append(r)
