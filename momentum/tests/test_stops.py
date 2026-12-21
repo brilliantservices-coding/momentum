@@ -6,7 +6,7 @@ from mom.config import DEFAULTS
 from tests.test_kite import FakeResp, relay  # noqa: F401  (fixture)
 
 
-def test_relay_gtt_place_modify_list_delete(relay):  # noqa: F811
+def test_relay_gtt_place_modify_list_delete(relay, monkeypatch):  # noqa: F811
     mod, c, calls = relay
     h = {"x-relay-token": "t0k"}
     c.post("/session", headers=h, json={"request_token": "RT"})
@@ -25,18 +25,35 @@ def test_relay_gtt_place_modify_list_delete(relay):  # noqa: F811
         return orig(method, url, headers=headers, timeout=timeout, **kw)
 
     mod.requests.request = fake
+    csv_resp = FakeResp(None)
+    csv_resp.text = ("instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,"
+                     "instrument_type,segment,exchange\n1,1,MCX,MCX,0,,0,0.1,1,EQ,NSE,NSE\n"
+                     "2,2,CHEAP,CHEAP,0,,0,0.01,1,EQ,NSE,NSE\n")
+    mod._tick_cache.clear()
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: csv_resp)
     lst = c.post("/gtt-list", headers=h).json()["triggers"]
     assert lst == [{"gtt_id": 7, "symbol": "MCX", "status": "active", "type": "single", "trigger": 3295.05,
                     "side": "SELL", "qty": 10, "price": 3262.1, "product": "CNC"}]
     r = c.post("/gtt", headers=h, json={"symbol": "mcx", "qty": 10, "trigger": 3539.0, "last_price": 4112.3}).json()
     post = calls[-1]
-    assert post[0] == "POST" and r["gtt_id"] == 9 and r["price"] == 3503.6
+    # MCX trades in 0.10 ticks: 1% under 3539 = 3503.61, rounded down to 3503.6
+    assert post[0] == "POST" and r["gtt_id"] == 9 and r["price"] == 3503.6 and r["tick"] == 0.1
     cond, order = json.loads(post[2]["condition"]), json.loads(post[2]["orders"])[0]
     assert cond["trigger_values"] == [3539.0] and cond["tradingsymbol"] == "MCX"
     assert order["transaction_type"] == "SELL" and order["product"] == "CNC" and order["quantity"] == 10
     r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3600, "last_price": 4112.3, "gtt_id": 7}).json()
     assert calls[-1][0] == "PUT" and calls[-1][1].endswith("/gtt/triggers/7") and r["modified"]
     assert c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 4200, "last_price": 4112.3}).status_code == 400
+    # a trigger off the tick is aligned down, and the limit too
+    r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3539.07, "last_price": 4112.3}).json()
+    assert r["trigger"] == 3539.0 and r["price"] == 3503.6
+    r = c.post("/gtt", headers=h, json={"symbol": "CHEAP", "qty": 10, "trigger": 101.37, "last_price": 120}).json()
+    assert r["trigger"] == 101.37 and r["price"] == 100.35 and r["tick"] == 0.01
+    # instrument list unavailable: a safe coarser tick (0.50 between 1,000 and 5,000) is used
+    mod._tick_cache.clear()
+    monkeypatch.setattr(mod.requests, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3539.07, "last_price": 4112.3}).json()
+    assert r["trigger"] == 3539.0 and r["price"] == 3503.5 and r["tick"] == 0.5
     assert c.post("/gtt", json={"symbol": "MCX", "qty": 1, "trigger": 1, "last_price": 2}).status_code == 401
     assert c.post("/gtt-delete", headers=h, json={"gtt_id": 7}).json()["deleted"]
     assert calls[-1][0] == "DELETE"
@@ -83,7 +100,7 @@ def test_stops_follow_zerodha_holdings():
     out = stops.build_from_kite(holdings, gtts, screen, week, orders, {"positions": {}}, dict(D), {"FAMILY"})
     by = {r["symbol"]: r for r in out["rows"]}
     assert set(by) == {"MCX", "NEWBUY", "RANKED", "OWN"}
-    assert by["MCX"]["stop"] == 3850.2 and by["MCX"]["action"] == "UPDATE" and "trailing" in by["MCX"]["basis"]
+    assert by["MCX"]["stop"] == 3850.0 and by["MCX"]["action"] == "UPDATE" and "trailing" in by["MCX"]["basis"]
     assert by["NEWBUY"]["stop"] == 92.0 and by["NEWBUY"]["action"] == "PLACE"
     assert by["RANKED"]["stop"] == 193.2 and by["OWN"]["stop"] == 46.0
     assert [g["gtt_id"] for g in out["orphans"]] == [9]
