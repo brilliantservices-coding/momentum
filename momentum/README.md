@@ -154,7 +154,8 @@ Orders you place by hand in Kite web or the app cannot carry a tag, so this book
   only moves up: the highest of the current GTT, the stop set when it was bought from the portal,
   the old book's stop, and the trailing rule (breakeven after +10%, then the 3-week swing low).
   With none of these it gets the ranking's initial stop, or 8% under your average price. It offers
-  Place, Update, or Delete (a GTT for a stock Zerodha no longer holds). Each GTT is a single
+  Place, Update, or Delete (a GTT for a stock Zerodha no longer holds). An update keeps the GTT's
+  type: a two-leg (OCO) GTT you set in Kite keeps its target leg, with the new stop and quantity. Each GTT is a single
   trigger at the book's stop that sells the held quantity, CNC, with a limit 1% under the trigger.
   Nothing is sent until you tick the confirmation box.
 - **Tick sizes:** NSE accepts a price only as a multiple of the stock's tick (0.01 to 5.00 by price
