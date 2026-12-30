@@ -15,6 +15,14 @@ def test_relay_gtt_place_modify_list_delete(relay, monkeypatch):  # noqa: F811
     def fake(method, url, headers=None, timeout=None, **kw):
         if "/gtt/triggers" in url:
             calls.append((method, url, kw.get("data"), headers))
+            oco = {"id": 12, "status": "active", "type": "two-leg",
+                   "condition": {"tradingsymbol": "MCX", "trigger_values": [3300.0, 5000.0]},
+                   "orders": [{"transaction_type": "SELL", "quantity": 10, "price": 3267.0, "product": "CNC"},
+                              {"transaction_type": "SELL", "quantity": 10, "price": 5000.0, "product": "CNC"}]}
+            if method == "GET" and url.endswith("/gtt/triggers/12"):
+                return FakeResp({"data": oco})
+            if method == "GET" and url.endswith("/gtt/triggers/7"):
+                return FakeResp({"data": {"id": 7, "type": "single", "condition": {"tradingsymbol": "MCX"}}})
             if method == "GET":
                 return FakeResp({"data": [
                     {"id": 7, "status": "active", "type": "single",
@@ -24,7 +32,7 @@ def test_relay_gtt_place_modify_list_delete(relay, monkeypatch):  # noqa: F811
             return FakeResp({"data": {"trigger_id": 7 if method == "PUT" else 9}})
         return orig(method, url, headers=headers, timeout=timeout, **kw)
 
-    mod.requests.request = fake
+    monkeypatch.setattr(mod.requests, "request", fake)
     csv_resp = FakeResp(None)
     csv_resp.text = ("instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,"
                      "instrument_type,segment,exchange\n1,1,MCX,MCX,0,,0,0.1,1,EQ,NSE,NSE\n"
@@ -33,7 +41,7 @@ def test_relay_gtt_place_modify_list_delete(relay, monkeypatch):  # noqa: F811
     monkeypatch.setattr(mod.requests, "get", lambda *a, **k: csv_resp)
     lst = c.post("/gtt-list", headers=h).json()["triggers"]
     assert lst == [{"gtt_id": 7, "symbol": "MCX", "status": "active", "type": "single", "trigger": 3295.05,
-                    "side": "SELL", "qty": 10, "price": 3262.1, "product": "CNC"}]
+                    "side": "SELL", "qty": 10, "price": 3262.1, "product": "CNC", "target": None}]
     r = c.post("/gtt", headers=h, json={"symbol": "mcx", "qty": 10, "trigger": 3539.0, "last_price": 4112.3}).json()
     post = calls[-1]
     # MCX trades in 0.10 ticks: 1% under 3539 = 3503.61, rounded down to 3503.6
@@ -43,6 +51,20 @@ def test_relay_gtt_place_modify_list_delete(relay, monkeypatch):  # noqa: F811
     assert order["transaction_type"] == "SELL" and order["product"] == "CNC" and order["quantity"] == 10
     r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3600, "last_price": 4112.3, "gtt_id": 7}).json()
     assert calls[-1][0] == "PUT" and calls[-1][1].endswith("/gtt/triggers/7") and r["modified"]
+    assert calls[-1][2]["type"] == "single" and r["type"] == "single"
+    # a two-leg (OCO) GTT stays two-leg: new stop and qty, target leg kept
+    r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 8, "trigger": 3600, "last_price": 4112.3, "gtt_id": 12}).json()
+    put = calls[-1]
+    assert put[0] == "PUT" and put[1].endswith("/gtt/triggers/12") and put[2]["type"] == "two-leg"
+    assert json.loads(put[2]["condition"])["trigger_values"] == [3600.0, 5000.0]
+    legs = json.loads(put[2]["orders"])
+    assert [(o["quantity"], o["price"]) for o in legs] == [(8, 3564.0), (8, 5000.0)]
+    assert r["type"] == "two-leg" and r["target"] == 5000.0
+    # price already above the target: refused rather than sent
+    assert c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 8, "trigger": 3600, "last_price": 5100,
+                                           "gtt_id": 12}).status_code == 400
+    assert c.post("/gtt", headers=h, json={"symbol": "TCS", "qty": 8, "trigger": 3600, "last_price": 4100,
+                                           "gtt_id": 12}).status_code == 400  # GTT for another stock
     assert c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 4200, "last_price": 4112.3}).status_code == 400
     # a trigger off the tick is aligned down, and the limit too
     r = c.post("/gtt", headers=h, json={"symbol": "MCX", "qty": 10, "trigger": 3539.07, "last_price": 4112.3}).json()

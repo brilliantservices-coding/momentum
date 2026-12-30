@@ -12,7 +12,8 @@ Endpoints (all POST, JSON):
   /order {symbol, side, qty, price} -> one CNC limit order (an override the owner confirmed in the portal)
   /order-status {order_id}     -> the order's latest state in Kite
   /gtt-list                    -> active GTT triggers (read-only)
-  /gtt {symbol, qty, trigger, last_price, gtt_id?} -> place or modify a single-leg stop-loss GTT (SELL, CNC)
+  /gtt {symbol, qty, trigger, last_price, gtt_id?} -> place a single-leg stop-loss GTT (SELL, CNC), or modify
+                                  one, keeping its type (a two-leg GTT keeps its target leg)
   /gtt-delete {gtt_id}         -> delete a GTT trigger
   /status                      -> whether a session for today exists
 Only /test-order, /order and /gtt can place orders (a GTT places its sell when the stop triggers).
@@ -282,11 +283,20 @@ GTT_SLIP = 0.01  # the stop's sell limit sits 1% under the trigger so it still f
 
 
 def _gtt_view(g: dict) -> dict:
+    """The stop-loss leg of a GTT. For a two-leg (OCO) GTT Kite lists the lower trigger and its
+    order first; that is the stop. The upper one (the target) is returned as `target`."""
     cond, orders = g.get("condition") or {}, g.get("orders") or [{}]
+    tv = cond.get("trigger_values") or [None]
     return {"gtt_id": g.get("id"), "symbol": cond.get("tradingsymbol"), "status": g.get("status"),
-            "type": g.get("type"), "trigger": (cond.get("trigger_values") or [None])[0],
+            "type": g.get("type"), "trigger": tv[0],
             "side": orders[0].get("transaction_type"), "qty": orders[0].get("quantity"),
-            "price": orders[0].get("price"), "product": orders[0].get("product")}
+            "price": orders[0].get("price"), "product": orders[0].get("product"),
+            "target": tv[1] if g.get("type") == "two-leg" and len(tv) > 1 else None}
+
+
+def _leg(sym: str, qty: int, price: float, product: str = "CNC") -> dict:
+    return {"exchange": "NSE", "tradingsymbol": sym, "transaction_type": "SELL", "quantity": qty,
+            "order_type": "LIMIT", "product": product or "CNC", "price": price}
 
 
 @app.post("/gtt-list")
@@ -318,16 +328,33 @@ async def gtt(request: Request):
     price = to_tick(trig * (1 - GTT_SLIP), tick, "down")
     if trig >= last:
         raise HTTPException(400, f"the stop {trig} must be below the last price {last}")
-    data = {"type": "single",
-            "condition": json.dumps({"exchange": "NSE", "tradingsymbol": sym, "trigger_values": [trig], "last_price": last}),
-            "orders": json.dumps([{"exchange": "NSE", "tradingsymbol": sym, "transaction_type": "SELL", "quantity": qty,
-                                   "order_type": "LIMIT", "product": "CNC", "price": price}])}
+    kind, triggers, legs = "single", [trig], [_leg(sym, qty, price)]
+    if gid:
+        # Kite cannot change a GTT's type, so a two-leg (OCO) GTT stays two-leg: its stop leg gets
+        # the new stop and quantity, its target leg keeps its trigger and price (new quantity)
+        cur = _kite("GET", f"/gtt/triggers/{gid}", tok) or {}
+        if (cur.get("condition") or {}).get("tradingsymbol", sym) != sym:
+            raise HTTPException(400, f"GTT {gid} is not for {sym}")
+        if cur.get("type") == "two-leg":
+            tv = (cur.get("condition") or {}).get("trigger_values") or []
+            olds = cur.get("orders") or []
+            if len(tv) < 2 or len(olds) < 2:
+                raise HTTPException(502, f"GTT {gid} is two-leg but Kite did not return both legs")
+            target, tleg = float(tv[1]), olds[1]
+            if not trig < last < target:
+                raise HTTPException(400, f"a two-leg GTT needs stop {trig} < last price {last} < target {target}")
+            kind, triggers = "two-leg", [trig, target]
+            legs = [_leg(sym, qty, price, olds[0].get("product")),
+                    _leg(sym, qty, to_tick(float(tleg.get("price") or target), tick, "nearest"), tleg.get("product"))]
+    data = {"type": kind,
+            "condition": json.dumps({"exchange": "NSE", "tradingsymbol": sym, "trigger_values": triggers, "last_price": last}),
+            "orders": json.dumps(legs)}
     if gid:
         res = _kite("PUT", f"/gtt/triggers/{gid}", tok, data=data)
     else:
         res = _kite("POST", "/gtt/triggers", tok, data=data)
     return {"gtt_id": res.get("trigger_id") or gid, "symbol": sym, "qty": qty, "trigger": trig, "price": price,
-            "tick": tick, "modified": bool(gid)}
+            "tick": tick, "type": kind, "target": triggers[1] if kind == "two-leg" else None, "modified": bool(gid)}
 
 
 @app.post("/gtt-delete")

@@ -62,7 +62,7 @@ Reading places nothing.</span></div>
 {% for s in stops.rows %}<tr><td>{% if s.action in ('PLACE','UPDATE') %}<input type="checkbox" name="gtt_{{s.symbol}}" checked>{% endif %}</td>
 <td>{{ stock(s.symbol) }}</td><td><span class="pill {{ 'succeeded' if s.action=='OK' else 'failed' if s.action=='SELL?' else '' }}">{{ {'PLACE':'Place','UPDATE':'Update','OK':'OK','WAIT':'Wait','SELL?':'Sell?','UNKNOWN':'Not read'}[s.action] }}</span></td>
 <td class="num">{{s.qty}} · {{s.stop}}</td><td class="num">{{s.last}}</td>
-<td class="num">{% if s.gtt %}{{s.gtt.qty}} @ {{s.gtt.trigger}}{% else %}–{% endif %}</td><td class="small">{{s.note}}{% if s.basis %}<br>Stop: {{s.basis}}{% endif %}</td></tr>{% endfor %}
+<td class="num">{% if s.gtt %}{{s.gtt.qty}} @ {{s.gtt.trigger}}{% if s.gtt.target %}<div class="small">two-leg, target {{s.gtt.target}} (kept)</div>{% endif %}{% else %}–{% endif %}</td><td class="small">{{s.note}}{% if s.basis %}<br>Stop: {{s.basis}}{% endif %}</td></tr>{% endfor %}
 {% for g in stops.orphans %}<tr><td><input type="checkbox" name="gttdel_{{g.gtt_id}}"></td><td>{{ stock(g.symbol) }}</td><td><span class="pill">Not held</span></td><td></td><td></td>
 <td class="num">{{g.qty}} @ {{g.trigger}}</td><td class="small">GTT {{g.gtt_id}} for a stock Zerodha no longer holds. Tick to delete it.</td></tr>{% endfor %}
 </tbody></table></div>
