@@ -99,3 +99,28 @@ def test_hindsight_page(portal):
     r = a.post("/hindsight/recheck", follow_redirects=True)
     assert "Re-checked 3 rebuilt stocks" in r.text and "Known winners" in r.text and "Which checks block winners" in r.text
     assert client(VIEWER).get("/hindsight").status_code == 403
+
+
+def test_past_market_cap_survives_splits():
+    """A 10:1 split since: the old balance sheet counts a tenth of today's shares against a split-adjusted price,
+    so shares x price is 10x too small. Today's market cap scaled by the price change is right."""
+    from mb import hindsight
+    raw = _raw(rev=[900, 600, 400, 300], ebitda=[180, 110, 60, 40], shares=1e6)  # pre-split share count
+    raw["info"]["marketCap"] = 4000 * 1e7  # ₹4,000 cr today, price 4x since
+    m = hindsight.rebuild(raw, 24, TODAY)
+    assert m["mcap"] == 1000 and m["mcap_fixed"]
+    old = {"mcap": 100, "pe": 5.0, "price_then": 100, "price_now": 400}  # stored before the fix
+    c = hindsight.corrected(old, 4000)
+    assert c["mcap"] == 1000 and c["pe"] == 50 and c["mcap_fixed"]
+    assert hindsight.corrected(old, None) is old and hindsight.corrected(c, 9999)["mcap"] == 1000
+
+
+def test_judges_on_the_rules_with_data():
+    """Rebuilt history leaves 2-3 rules with data: the hindsight test judges on those; the live screen needs 4."""
+    from mb.rules import pass1, pass1_reasons
+    m = {"roce": 30, "roce_avg_3y": 25, "debt": 0, "cash": 50, "ebitda": 100, "debt_to_equity": 0,
+         "mcap": 2000, "avg_traded_value_cr": 5}
+    live, past = pass1(m), pass1(m, min_known=2)
+    assert live["known"] == 2 and live["met"] == 2
+    assert not live["lanes"]["compounder"] and "needs 4" in " ".join(pass1_reasons(live))
+    assert past["lanes"]["compounder"] and past["passed"]

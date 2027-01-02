@@ -68,20 +68,45 @@ def rebuild(raw: dict, months_back: int, today: date | None = None) -> dict | No
     inc, bal, cf = (_cut(raw.get(k), as_of) for k in ("income", "balance", "cashflow"))
     if price is None or inc is None or bal is None:
         return None
-    shares = (yahoo._row(bal, "shares") or [None])[0]
     ni = (yahoo._row(inc, "net_income") or [None])[0]
+    now = hist[-1][1] if hist else None
+    mcap_then = past_mcap(raw, price, now, yahoo._row(bal, "shares"))
     info = {k: (raw.get("info") or {}).get(k) for k in ("longName", "shortName", "sector", "industry")}
-    info.update(currentPrice=price, marketCap=shares * price if shares else None,
-                trailingPE=(price * shares / ni) if shares and ni and ni > 0 else None,
+    info.update(currentPrice=price, marketCap=mcap_then,
+                trailingPE=(mcap_then / ni) if mcap_then and ni and ni > 0 else None,
                 averageVolume=(traded / price) if traded and price else None)
     m = yahoo.metrics(info, inc, bal, cf, None)
     m["promoter"] = None  # no history: unknown, not failed
     later = [c for x, c, _ in hist if x > as_of and c]
-    now = hist[-1][1] if hist else None
-    m.update(as_of=as_of.isoformat(), statements=len(inc.columns), months_back=months_back,
+    m.update(as_of=as_of.isoformat(), statements=len(inc.columns), months_back=months_back, mcap_fixed=True,
              price_then=round(price, 2), price_now=now,
              multiple=round(now / price, 2) if now and price else None,
              max_multiple=round(max(later) / price, 2) if later and price else None)
+    return m
+
+
+def past_mcap(raw: dict, price_then, price_now, shares_then: list | None = None):
+    """Market cap (₹, not crore) on the as-of date. Yahoo's prices are adjusted for splits and bonuses but old
+    balance sheets count the shares before them, so shares x price understates a company that split since.
+    Today's market cap scaled by the adjusted price change is right whatever the splits (it ignores new shares
+    issued since, a smaller error). Falls back to shares x price when today's market cap is unknown."""
+    mcap_now = (raw.get("info") or {}).get("marketCap")
+    if mcap_now and price_then and price_now:
+        return mcap_now * price_then / price_now
+    shares = (shares_then or [None])[0]
+    return shares * price_then if shares and price_then else None
+
+
+def corrected(rec: dict, mcap_now_cr) -> dict:
+    """A stored record rebuilt before the split fix (1 Jan 2027): market cap and P/E from today's market cap
+    (fundamentals, ₹ cr) scaled by the price change. Records without today's market cap are left as they are."""
+    if rec.get("mcap_fixed") or not mcap_now_cr or not rec.get("price_then") or not rec.get("price_now"):
+        return rec
+    m = dict(rec)
+    m["mcap"] = round(float(mcap_now_cr) * rec["price_then"] / rec["price_now"], 2)
+    if rec.get("pe") and rec.get("mcap"):
+        m["pe"] = round(rec["pe"] * m["mcap"] / rec["mcap"], 2)
+    m["mcap_fixed"] = True
     return m
 
 
@@ -143,14 +168,19 @@ def _med(xs):
     return round(statistics.median(xs), 2) if xs else None
 
 
-def evaluate(rows: list[dict], known: list[str], liquidity=None) -> dict:
+MIN_KNOWN = 2  # rebuilt history leaves fewer rules with data: judge on the ones that have it (the live screen needs 4)
+
+
+def evaluate(rows: list[dict], known: list[str], liquidity=None, mcap_now: dict | None = None,
+             min_known: int = MIN_KNOWN) -> dict:
     """Both rule sets at every offset: picks, hits, hit rate, recall, median multiples, rule-by-rule blocks,
     and each known winner's verdict."""
     from .peers import percentiles
     from .rules import pass1, pass1_reasons
     out = {}
     for mb in OFFSETS:
-        recs = [dict(r["offsets"][str(mb)], id=r["id"]) for r in rows if str(mb) in (r.get("offsets") or {})]
+        recs = [dict(corrected(r["offsets"][str(mb)], (mcap_now or {}).get(r["id"])), id=r["id"])
+                for r in rows if str(mb) in (r.get("offsets") or {})]
         recs = [r for r in recs if r.get("multiple") is not None]
         if not recs:
             continue
@@ -160,7 +190,7 @@ def evaluate(rows: list[dict], known: list[str], liquidity=None) -> dict:
         for name, strict in (("current", False), ("before_14_dec", True)):
             picks, blocks = [], {}
             for r in recs:
-                res = pass1(r, pct.get(r["id"]), None, liquidity, strict=strict)
+                res = pass1(r, pct.get(r["id"]), None, liquidity, strict=strict, min_known=min_known)
                 if res["passed"]:
                     picks.append(r)
                 checks = {**{f"rule:{k}": v for k, v in res["rules"].items()},
@@ -172,7 +202,7 @@ def evaluate(rows: list[dict], known: list[str], liquidity=None) -> dict:
                         b[0 if r["id"] in winners else 1] += 1
                 if r["id"] in known:
                     verdicts.setdefault(r["id"], {})[name] = {
-                        "passed": res["passed"], "lane": res.get("lane"), "why": pass1_reasons({**res, "id": r["id"]})[:3],
+                        "passed": res["passed"], "lane": res.get("lane"), "why": pass1_reasons({**res, "id": r["id"]}, min_known)[:3],
                         "signals": res.get("signal_groups") or [], "warnings": res.get("warnings") or []}
             hits = [p for p in picks if p["id"] in winners]
             nw, nd = len(winners) or 1, (len(recs) - len(winners)) or 1
@@ -192,7 +222,8 @@ def evaluate(rows: list[dict], known: list[str], liquidity=None) -> dict:
                                    **{k: v for k, v in verdicts.get(r["id"], {}).items()}})
         out[str(mb)] = {"stocks": len(recs), "winners": len(winners), "median_all": _med([r["multiple"] for r in recs]),
                         "sets": by_set, "known": sorted(known_rows, key=lambda x: -x["multiple"]),
-                        "coverage": round(statistics.mean(r.get("statements") or 0 for r in recs), 1)}
+                        "coverage": round(statistics.mean(r.get("statements") or 0 for r in recs), 1),
+                        "mcap_fixed": sum(1 for r in recs if r.get("mcap_fixed"))}
     missing = sorted(set(known) - {r["id"] for r in rows if r.get("offsets")})
     return {"offsets": out, "known_missing": missing, "evaluated": now_iso()}
 
@@ -201,7 +232,9 @@ def report(store, liquidity=None) -> dict:
     """Re-checks the stored rebuilt numbers with today's rules (no Yahoo calls) and saves control/hindsight."""
     rows = store.list("hindsight_data")
     known = list(dict.fromkeys(((store.get("control", "missed_winners") or {}).get("symbols") or []) + KNOWN_WINNERS))
-    out = evaluate(rows, known, liquidity)
+    mcap_now = {f["id"]: f.get("mcap") for f in store.list("fundamentals", fields=("mcap",))}
+    out = evaluate(rows, known, liquidity, mcap_now)
+    out["min_known"] = MIN_KNOWN
     out["stocks_rebuilt"] = sum(1 for r in rows if r.get("offsets"))
     store.set("control", "hindsight", out)
     return out
