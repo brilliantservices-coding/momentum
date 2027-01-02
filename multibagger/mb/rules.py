@@ -105,7 +105,8 @@ def liquidity_min_cr(mcap, bands=None) -> float:
     return large / 100
 
 
-def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquidity=None, strict: bool = False) -> dict:
+def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquidity=None, strict: bool = False,
+          min_known: int = 4) -> dict:
     """Returns {rule: True|False|None}, gates, the two lanes and an overall verdict for one company.
 
     Strategy v2: sector-aware and relative. Each stock is also judged against its own industry (pct holds
@@ -119,6 +120,8 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquid
 
     strict=True applies the rules as they were before 14 Dec 2026 (promoter, leverage and margin health all
     blocking; no net-cash or near-breakeven exceptions), for the hindsight test's before/after comparison.
+    min_known (default 4) is how many of the seven rules need data for the Compounder lane; the hindsight test
+    lowers it, because rebuilt history leaves fewer rules with data. The live screen always uses 4.
     """
     from .playbooks import classify, critical_missing
     g = lambda k: _get(m, k)  # noqa: E731
@@ -189,7 +192,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquid
     gates_ok = all(v is not False for v in gates.values())
     known = [v for v in rules.values() if v is not None]
     met = sum(known)
-    need = max(4, math.ceil(0.7 * len(known)))  # "most of these, not necessarily all"
+    need = max(min_known, math.ceil(0.7 * len(known)))  # "most of these, not necessarily all"
     margin = g("opm_qtr") if g("opm_qtr") is not None else g("ebitda_margin")
     # Inflection lane (Shreyas, 14 Dec 2026): only real health failures block it. Promoter holding under 40%,
     # a pledge of 5-20% or promoter selling (often an OFS) are warnings: professionally run and PE-backed
@@ -212,7 +215,7 @@ def pass1(m: dict, pct: dict | None = None, triggers: list | None = None, liquid
         warnings.append("borrowing to fund growth capex")
     if turning:
         warnings.append("still near breakeven: margins turning fast, cash covers the burn")
-    lanes = {"compounder": len(known) >= 4 and met >= need and gates_ok,
+    lanes = {"compounder": len(known) >= min_known and met >= need and gates_ok,
              "inflection": inf["inflection_candidate"] and gates_ok and all(health.values())}
     passed = lanes["compounder"] or lanes["inflection"]
     review = not passed and gates_ok and (inf["inflection_candidate"] or len(known) < 4)
@@ -566,7 +569,7 @@ GATE_LABELS = {"mcap_range": "Market cap â‚¹500 cr+", "liquidity": "Liquidity (â
 EARLY_REJECTS = ("pledge_20_or_less", "interest_coverage", "cfo_positive_recently", "piotroski", "no_surveillance")
 
 
-def pass1_reasons(c: dict) -> list[str]:
+def pass1_reasons(c: dict, min_known: int = 4) -> list[str]:
     """Why a screened company did not pass, in funnel order (empty list when it passed)."""
     out = []
     if (c.get("lanes") or {}).get("compounder") is False and (c.get("inflection_candidate") and
@@ -578,10 +581,10 @@ def pass1_reasons(c: dict) -> list[str]:
         if ok is False:
             out.append(f"fails {GATE_LABELS.get(g, g)}")
     known, met = c.get("known") or 0, c.get("met") or 0
-    if known < 4:
-        out.append(f"only {known} of 7 rules have data (needs 4)")
+    if known < min_known:
+        out.append(f"only {known} of 7 rules have data (needs {min_known})")
     else:
-        need = max(4, math.ceil(0.7 * known))
+        need = max(min_known, math.ceil(0.7 * known))
         if met < need:
             out.append(f"met {met} of {known} rules (needs {need})")
     if c.get("blocked_by"):
