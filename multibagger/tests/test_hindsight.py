@@ -106,13 +106,13 @@ def test_past_market_cap_survives_splits():
     so shares x price is 10x too small. Today's market cap scaled by the price change is right."""
     from mb import hindsight
     raw = _raw(rev=[900, 600, 400, 300], ebitda=[180, 110, 60, 40], shares=1e6)  # pre-split share count
-    raw["info"]["marketCap"] = 4000 * 1e7  # ₹4,000 cr today, price 4x since
+    raw["info"].update(marketCap=4000 * 1e7, currentPrice=400)  # ₹4,000 cr today = 10 cr shares x ₹400
     m = hindsight.rebuild(raw, 24, TODAY)
     assert m["mcap"] == 1000 and m["mcap_fixed"]
     old = {"mcap": 100, "pe": 5.0, "price_then": 100, "price_now": 400}  # stored before the fix
-    c = hindsight.corrected(old, 4000)
+    c = hindsight.corrected(old, {"mcap": 4000, "price": 400})
     assert c["mcap"] == 1000 and c["pe"] == 50 and c["mcap_fixed"]
-    assert hindsight.corrected(old, None) is old and hindsight.corrected(c, 9999)["mcap"] == 1000
+    assert hindsight.corrected(old, None) is old and hindsight.corrected(c, {"mcap": 9999, "price": 1})["mcap"] == 1000
 
 
 def test_judges_on_the_rules_with_data():

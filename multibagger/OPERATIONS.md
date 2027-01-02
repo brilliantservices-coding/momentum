@@ -388,8 +388,8 @@ job is manual (its schedule ships paused); start it with "Run hindsight test" on
   `strict=True` (the rules before 14 Dec). The outcome is the price multiple to the latest close; 3x+ counts
   as a winner.
 - **Judged on the rules with data (1 Jan 2027).** Rebuilt history leaves 2-3 of the 7 rules with data, so the
-  test passes `min_known=2` to `pass1` (the live screen keeps 4). Past market cap is today's market cap scaled by
-  the price change (`past_mcap`): old balance sheets count pre-split shares against split-adjusted prices, which
+  test passes `min_known=2` to `pass1` (the live screen keeps 4). Past market cap is today's share count (market cap / price, one snapshot) times
+  the adjusted price then (`past_mcap`): old balance sheets count pre-split shares against split-adjusted prices, which
   had made winners look tiny. Records stored before the fix are corrected on re-check (`corrected`), so
   "Re-check with today's rules" applies both without calling Yahoo.
 - **Results** go to `control/hindsight`: picks, hits, hit rate, recall, the median pick against the median stock,

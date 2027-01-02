@@ -9,7 +9,7 @@
 <form method="post" action="/hindsight/recheck" style="margin-top:8px"><button class="small" {{ 'disabled' if not res }}>Re-check with today's rules</button> <span class="small muted">instant: reuses the rebuilt numbers, for after a rule change</span></form>
 <p class="small muted" style="margin-bottom:0">{% if agent.last_finished %}Last run {{agent.last_finished|ist}} ({{agent.last_status}}).{% endif %}{% if res.evaluated %} Results from {{res.evaluated|ist}}, {{res.stocks_rebuilt}} stocks rebuilt.{% endif %}
 A full run takes about 6 seconds per stock (Yahoo is paced). Stocks rebuilt in the last two weeks are reused.
-{% if res.min_known %}Because old statements leave fewer rules with data, a stock here is judged on the rules that have data (at least {{res.min_known}} of 7; the live screen needs 4). Past market cap is today's market cap scaled by the price change, so splits and bonuses since don't shrink it.{% endif %}</p></div>
+{% if res.min_known %}Because old statements leave fewer rules with data, a stock here is judged on the rules that have data (at least {{res.min_known}} of 7; the live screen needs 4). Past market cap is today's share count times the price then, so splits and bonuses since don't shrink it.{% endif %}</p></div>
 
 {% if cur %}
 <div class="row" style="margin:16px 0 8px">{% for o in offsets %}<a class="chip{{ ' on' if o == at }}" href="/hindsight?at={{o}}">{{ (o|int // 12) }} year{{ 's' if o|int > 12 }} ago</a>{% endfor %}</div>

@@ -70,7 +70,7 @@ def rebuild(raw: dict, months_back: int, today: date | None = None) -> dict | No
         return None
     ni = (yahoo._row(inc, "net_income") or [None])[0]
     now = hist[-1][1] if hist else None
-    mcap_then = past_mcap(raw, price, now, yahoo._row(bal, "shares"))
+    mcap_then = past_mcap(raw, price, yahoo._row(bal, "shares"))
     info = {k: (raw.get("info") or {}).get(k) for k in ("longName", "shortName", "sector", "industry")}
     info.update(currentPrice=price, marketCap=mcap_then,
                 trailingPE=(mcap_then / ni) if mcap_then and ni and ni > 0 else None,
@@ -85,25 +85,28 @@ def rebuild(raw: dict, months_back: int, today: date | None = None) -> dict | No
     return m
 
 
-def past_mcap(raw: dict, price_then, price_now, shares_then: list | None = None):
+def past_mcap(raw: dict, price_then, shares_then: list | None = None):
     """Market cap (₹, not crore) on the as-of date. Yahoo's prices are adjusted for splits and bonuses but old
-    balance sheets count the shares before them, so shares x price understates a company that split since.
-    Today's market cap scaled by the adjusted price change is right whatever the splits (it ignores new shares
-    issued since, a smaller error). Falls back to shares x price when today's market cap is unknown."""
-    mcap_now = (raw.get("info") or {}).get("marketCap")
-    if mcap_now and price_then and price_now:
-        return mcap_now * price_then / price_now
+    balance sheets can count the shares before them, so shares x price can understate a company that split
+    since. Today's share count (today's market cap / today's price, one snapshot) x the adjusted price then is
+    right whatever the splits (it ignores shares issued since, a smaller error). Falls back to shares x price."""
+    info = raw.get("info") or {}
+    mcap_now, p_now = info.get("marketCap"), info.get("currentPrice") or info.get("regularMarketPrice")
+    if mcap_now and p_now and price_then:
+        return mcap_now / p_now * price_then
     shares = (shares_then or [None])[0]
     return shares * price_then if shares and price_then else None
 
 
-def corrected(rec: dict, mcap_now_cr) -> dict:
-    """A stored record rebuilt before the split fix (1 Jan 2027): market cap and P/E from today's market cap
-    (fundamentals, ₹ cr) scaled by the price change. Records without today's market cap are left as they are."""
-    if rec.get("mcap_fixed") or not mcap_now_cr or not rec.get("price_then") or not rec.get("price_now"):
+def corrected(rec: dict, fund: dict | None) -> dict:
+    """A stored record rebuilt before the split fix (2 Jan 2027): market cap and P/E from today's share count
+    (fundamentals' market cap / price, one snapshot) x the adjusted price then. Left as is without both."""
+    fund = fund or {}
+    mcap_now, p_now = fund.get("mcap"), fund.get("price")
+    if rec.get("mcap_fixed") or not mcap_now or not p_now or not rec.get("price_then"):
         return rec
     m = dict(rec)
-    m["mcap"] = round(float(mcap_now_cr) * rec["price_then"] / rec["price_now"], 2)
+    m["mcap"] = round(float(mcap_now) / float(p_now) * rec["price_then"], 2)
     if rec.get("pe") and rec.get("mcap"):
         m["pe"] = round(rec["pe"] * m["mcap"] / rec["mcap"], 2)
     m["mcap_fixed"] = True
@@ -171,7 +174,7 @@ def _med(xs):
 MIN_KNOWN = 2  # rebuilt history leaves fewer rules with data: judge on the ones that have it (the live screen needs 4)
 
 
-def evaluate(rows: list[dict], known: list[str], liquidity=None, mcap_now: dict | None = None,
+def evaluate(rows: list[dict], known: list[str], liquidity=None, mcap_now: dict | None = None,  # id -> {mcap, price}
              min_known: int = MIN_KNOWN) -> dict:
     """Both rule sets at every offset: picks, hits, hit rate, recall, median multiples, rule-by-rule blocks,
     and each known winner's verdict."""
@@ -232,7 +235,7 @@ def report(store, liquidity=None) -> dict:
     """Re-checks the stored rebuilt numbers with today's rules (no Yahoo calls) and saves control/hindsight."""
     rows = store.list("hindsight_data")
     known = list(dict.fromkeys(((store.get("control", "missed_winners") or {}).get("symbols") or []) + KNOWN_WINNERS))
-    mcap_now = {f["id"]: f.get("mcap") for f in store.list("fundamentals", fields=("mcap",))}
+    mcap_now = {f["id"]: f for f in store.list("fundamentals", fields=("mcap", "price"))}
     out = evaluate(rows, known, liquidity, mcap_now)
     out["min_known"] = MIN_KNOWN
     out["stocks_rebuilt"] = sum(1 for r in rows if r.get("offsets"))
